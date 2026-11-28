@@ -7,6 +7,21 @@ version from it. Keep the format: a `## [x.y.z] - date` heading per release foll
 with the newest release first (do not add an `[Unreleased]` heading above it). The build date/time is
 appended to the version automatically at build time.
 
+## [1.2.0] - 2026-11-28
+- New UsbWatch popups replace the Windows balloons: dark, color-coded, stacked bottom-right, never steal focus
+- Each popup shows the device, its COM port and VID:PID, and whether it enumerated OK; click one to jump to its row, or click the chip to copy the COM port
+- Problems stay on screen until clicked, and close themselves if the device is unplugged or recovers
+- Recovery hint: "OK after ~1.4 s" when a device that errored starts working
+- Flapping alert when a device reconnects 3 times in 20 seconds (usually a cable, hub or power problem)
+- Notification options menu: popup or Windows balloon style, skip popups while the window is in front, optional sound, choose connect / disconnect / problems
+- Right-click a row to mute notifications for that device (VID:PID); Clear muted devices undoes it
+- Errors always notify immediately, even during a burst of other changes
+- A composite device (device plus its interfaces) now produces one notification instead of one per interface
+- Popups condense: devices that change together share one box, and one that connects while it is up joins it instead of opening another
+- A hub that arrives with a device (common with USB-C ports) folds into that device's popup as "+ 1 USB hub"
+- Send test notification in Notification options previews the popups without plugging anything in
+- Problems stay until clicked is optional; when off, a problem popup stays for 30 seconds
+
 ## [1.1.0] - 2026-11-11
 - New setting: Start with Windows (in tray). Launches UsbWatch at sign-in, hidden in the tray
 - New command-line flag: --tray starts with only the tray icon, no window

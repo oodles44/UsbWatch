@@ -42,6 +42,264 @@ class RowInfo
     public int Code;
 }
 
+class NoteItem
+{
+    public string Kind;   // Connected, Reconnected, Disconnected, Changed, Problem, Recovered
+    public Dev D;
+    public double Secs;   // Recovered: how long the device was in error
+    public int Extra;     // interface rows (&MI_xx) folded into this composite device
+}
+
+// A small borderless Dracula popup shown bottom-right instead of the Windows balloon. It never takes
+// focus, fades in and out, pauses its timer while hovered, and a problem stays until it is clicked.
+class ToastForm : Form
+{
+    const int WS_EX_NOACTIVATE = 0x08000000;
+    const int WS_EX_TOOLWINDOW = 0x00000080;
+    const int CS_DROPSHADOW = 0x00020000;
+    const int WM_MOUSEACTIVATE = 0x0021;
+    public const int BoxWidth = 360;
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    static readonly Font HeadFont = new Font("Segoe UI", 8f, FontStyle.Bold);
+    static readonly Font TitleFont = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+    static readonly Font LineFont = new Font("Consolas", 9f);
+    static readonly Font SmallFont = new Font("Segoe UI", 8f);
+
+    public Color Accent = Theme.Purple;
+    public string Head = "", Title = "", Stamp = "";
+    public string DevId;      // set on problems: removal or recovery of this device dismisses the popup
+    public string RowId;      // list row to select when the popup is clicked
+    public string CopyText;   // e.g. "COM7": adds a copy chip
+    public bool Sticky;       // stays until clicked
+    public int DurationMs = 6000;
+    public Action<ToastForm> OnOpen;
+    public List<string> Lines = new List<string>();
+    public List<Color> LineColors = new List<Color>();
+    public List<NoteItem> Items;   // set on the activity card: the devices it currently shows
+
+    public bool IsClosing { get { return closing || IsDisposed; } }
+
+    // Clears the content so the popup can be refilled while it is on screen (the activity card).
+    // The countdown restarts; call Prepare() and Invalidate() after refilling.
+    public void ResetContent()
+    {
+        Lines.Clear();
+        LineColors.Clear();
+        CopyText = null;
+        RowId = null;
+        DevId = null;
+        Sticky = false;
+        DurationMs = 6000;
+        copied = false;
+        hotChip = false;
+        chipRect = Rectangle.Empty;
+        elapsed = 0;
+    }
+
+    Rectangle closeRect, chipRect;
+    System.Windows.Forms.Timer timer;
+    int elapsed;
+    bool hover, closing, hotClose, hotChip, copied;
+
+    public ToastForm()
+    {
+        AutoScaleMode = AutoScaleMode.None;
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.Manual;
+        TopMost = true;
+        BackColor = Theme.Bg;
+        DoubleBuffered = true;
+        Cursor = Cursors.Hand;
+        Opacity = 0;
+        timer = new System.Windows.Forms.Timer();
+        timer.Interval = 30;
+        timer.Tick += delegate { Step(); };
+    }
+
+    public void AddLine(string text, Color c)
+    {
+        Lines.Add(text);
+        LineColors.Add(c);
+    }
+
+    // Call once all fields are set: sizes the popup and lays out the close button and copy chip.
+    public void Prepare()
+    {
+        int h = 50 + 17 * Lines.Count + 12;
+        ClientSize = new Size(BoxWidth, h);
+        closeRect = new Rectangle(BoxWidth - 26, 5, 20, 20);
+        if (CopyText != null)
+        {
+            Size ts = TextRenderer.MeasureText("copy " + CopyText, SmallFont);
+            int w = ts.Width + 14;
+            chipRect = new Rectangle(BoxWidth - 12 - w, h - 32, w, 20);
+        }
+    }
+
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams cp = base.CreateParams;
+            cp.ExStyle |= WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+            cp.ClassStyle |= CS_DROPSHADOW;
+            return cp;
+        }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        try
+        {
+            int round = 2;   // DWMWCP_ROUND: rounded corners on Windows 11, ignored elsewhere
+            DwmSetWindowAttribute(Handle, 33, ref round, 4);
+        }
+        catch { }
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        timer.Start();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        timer.Stop();
+        timer.Dispose();
+        base.OnFormClosed(e);
+    }
+
+    public void Dismiss()
+    {
+        closing = true;
+        timer.Start();
+    }
+
+    void Step()
+    {
+        if (closing)
+        {
+            Opacity = Math.Max(0.0, Opacity - 0.2);
+            if (Opacity <= 0.05) { timer.Stop(); Close(); }
+            return;
+        }
+        if (Opacity < 1.0) Opacity = Math.Min(1.0, Opacity + 0.2);
+        if (hover || Sticky || DurationMs <= 0) return;
+        elapsed += timer.Interval;
+        if (elapsed >= DurationMs) { Dismiss(); return; }
+        Invalidate(new Rectangle(0, Height - 3, Width, 3));   // countdown bar
+    }
+
+    // Clicks must not steal focus from whatever the user is typing in.
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_MOUSEACTIVATE) { m.Result = (IntPtr)3; return; }   // MA_NOACTIVATE
+        base.WndProc(ref m);
+    }
+
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        base.OnMouseEnter(e);
+        hover = true;
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        hover = false;
+        hotClose = false;
+        hotChip = false;
+        if (!Sticky && DurationMs > 0) elapsed = Math.Min(elapsed, Math.Max(0, DurationMs - 2500));
+        Invalidate();
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        bool c = closeRect.Contains(e.Location);
+        bool k = CopyText != null && chipRect.Contains(e.Location);
+        if (c != hotClose || k != hotChip)
+        {
+            hotClose = c;
+            hotChip = k;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Right) { Dismiss(); return; }
+        if (e.Button != MouseButtons.Left) return;
+        if (closeRect.Contains(e.Location)) { Dismiss(); return; }
+        if (CopyText != null && chipRect.Contains(e.Location))
+        {
+            try { Clipboard.SetText(CopyText); } catch { }
+            copied = true;
+            Invalidate();
+            return;
+        }
+        Action<ToastForm> open = OnOpen;
+        Dismiss();
+        if (open != null) open(this);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        TextFormatFlags tf = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis
+            | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+
+        using (Pen p = new Pen(Theme.Line)) g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
+        using (SolidBrush b = new SolidBrush(Accent)) g.FillRectangle(b, 0, 0, 5, Height);
+
+        TextRenderer.DrawText(g, Head, HeadFont, new Rectangle(16, 6, 200, 18), Accent, tf);
+        TextRenderer.DrawText(g, Stamp, SmallFont, new Rectangle(BoxWidth - 26 - 80, 6, 76, 18), Theme.Comment,
+            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+
+        using (Pen xp = new Pen(hotClose ? Theme.Fg : Theme.Comment, 1.5f))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int cx = closeRect.X + 6, cy = closeRect.Y + 6;
+            g.DrawLine(xp, cx, cy, cx + 8, cy + 8);
+            g.DrawLine(xp, cx + 8, cy, cx, cy + 8);
+            g.SmoothingMode = SmoothingMode.Default;
+        }
+
+        TextRenderer.DrawText(g, Title, TitleFont, new Rectangle(16, 26, BoxWidth - 30, 22), Theme.Fg, tf);
+
+        for (int i = 0; i < Lines.Count; i++)
+        {
+            Rectangle lr = new Rectangle(16, 50 + 17 * i, BoxWidth - 30, 17);
+            if (CopyText != null && lr.IntersectsWith(chipRect)) lr.Width = chipRect.Left - lr.Left - 8;
+            TextRenderer.DrawText(g, Lines[i], LineFont, lr, LineColors[i], tf);
+        }
+
+        if (CopyText != null)
+        {
+            Color cc = copied ? Theme.Green : (hotChip ? Theme.PurpleHi : Theme.Purple);
+            using (Pen cp = new Pen(cc)) g.DrawRectangle(cp, chipRect.X, chipRect.Y, chipRect.Width - 1, chipRect.Height - 1);
+            TextRenderer.DrawText(g, copied ? "copied" : "copy " + CopyText, SmallFont, chipRect, cc,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        }
+
+        if (!Sticky && DurationMs > 0)
+        {
+            double frac = Math.Max(0.0, 1.0 - (double)elapsed / DurationMs);
+            using (SolidBrush pb = new SolidBrush(Color.FromArgb(150, Accent)))
+                g.FillRectangle(pb, 0, Height - 2, (int)(Width * frac), 2);
+        }
+    }
+}
+
 class DarkColors : ProfessionalColorTable
 {
     public override Color MenuItemSelected { get { return Theme.Line; } }
@@ -442,6 +700,21 @@ class MainForm : Form
     // Settings-menu toggles (saved to the ini). Pause stays a toolbar chip: it's used live.
     ToolStripMenuItem cbUsbOnly, cbHideIf, cbNotify, cbAuto, cbLog, cbTop, cbTray;
     ToolStripMenuItem cbStartup;    // not in SavedItems(): its state lives in the registry
+    // Notification options (gear > Notification options)
+    ToolStripMenuItem cbPopup, cbQuiet, cbSticky, cbSound, nConn, nDisc, nProb, notifyMenuItem, miClearMuted, miTest;
+    ToolStripDropDownMenu notifySub;
+    ToolStripItem muteItem;
+    HashSet<string> muted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // muted VID:PIDs (notifications only)
+    List<ToastForm> toasts = new List<ToastForm>();
+    const int MaxToasts = 4;
+    const int MaxCardLines = 6;   // device lines on the activity card before "+N more"
+    ToastForm liveCard;           // the activity card on screen, if any: new non-error events join it
+    Dictionary<string, DateTime> problemSince = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+    Dictionary<string, double> recoveredSecs = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+    Dictionary<string, List<DateTime>> arrivalTimes = new Dictionary<string, List<DateTime>>(StringComparer.OrdinalIgnoreCase);
+    Dictionary<string, DateTime> flapAlerted = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+    const int FlapCount = 3, FlapWindowSec = 20;
+    System.Media.SoundPlayer soundPlayer;
     bool syncingStartup;
     bool startHidden;               // launched with --tray: start with only the tray icon
     CheckBox cbPause;
@@ -466,7 +739,8 @@ class MainForm : Form
     System.Windows.Forms.Timer debounce, poll;
     Dictionary<string, Dev> prev;
 
-    // Notification throttle: the first change notifies immediately and starts a holdoff. Changes
+    // Notification throttle (Windows balloons only; UsbWatch popups merge into the activity card instead):
+    // the first change notifies immediately and starts a holdoff. Changes
     // that arrive during the holdoff are collected and sent as ONE summary toast when it ends
     // (which starts another holdoff, so a long burst keeps collapsing). A dock or hub can emit
     // events for ~4 s with ~2 s gaps, so keep this above that. List rows are never suppressed.
@@ -538,6 +812,14 @@ class MainForm : Form
         menu.ShowImageMargin = false;
         menu.Items.Add("Copy row(s)", null, delegate { CopyRows(false); });
         menu.Items.Add("Copy instance ID(s)", null, delegate { CopyRows(true); });
+        menu.Items.Add(new ToolStripSeparator());
+        muteItem = menu.Items.Add("Mute notifications for this device", null, delegate { MuteSelected(); });
+        menu.Opening += delegate
+        {
+            List<string> vps = SelectedVidPids();
+            muteItem.Enabled = vps.Count > 0;
+            muteItem.Text = vps.Count == 1 ? "Mute notifications for " + vps[0] : "Mute notifications for this device";
+        };
         foreach (ToolStripItem mi in menu.Items) { mi.BackColor = Theme.Panel; mi.ForeColor = Theme.Fg; }
         list.ContextMenuStrip = menu;
 
@@ -628,6 +910,36 @@ class MainForm : Form
         cbTop = AddToggle(settingsMenu.Items, "Always on top", false);
         cbTray = AddToggle(settingsMenu.Items, "Close to tray", true);
         cbStartup = AddToggle(settingsMenu.Items, "Start with Windows (in tray)", false);
+
+        notifyMenuItem = new ToolStripMenuItem("Notification options");
+        notifyMenuItem.BackColor = Theme.Panel;
+        notifyMenuItem.ForeColor = Theme.Fg;
+        notifySub = (ToolStripDropDownMenu)notifyMenuItem.DropDown;
+        notifySub.Renderer = new DarkRenderer();
+        notifySub.BackColor = Theme.Panel;
+        notifySub.ForeColor = Theme.Fg;
+        notifySub.ShowImageMargin = false;
+        notifySub.ShowCheckMargin = true;
+        cbPopup = AddToggle(notifySub.Items, "UsbWatch popups (off = Windows balloons)", true);
+        cbQuiet = AddToggle(notifySub.Items, "Skip while this window is in front", true);
+        cbSticky = AddToggle(notifySub.Items, "Problems stay until clicked", true);
+        cbSound = AddToggle(notifySub.Items, "Play a sound", false);
+        notifySub.Items.Add(new ToolStripSeparator());
+        nConn = AddToggle(notifySub.Items, "Notify on connect", true);
+        nDisc = AddToggle(notifySub.Items, "Notify on disconnect", true);
+        nProb = AddToggle(notifySub.Items, "Notify on problems and changes", true);
+        notifySub.Items.Add(new ToolStripSeparator());
+        miClearMuted = new ToolStripMenuItem("Clear muted devices");
+        miClearMuted.BackColor = Theme.Panel;
+        miClearMuted.ForeColor = Theme.Fg;
+        miClearMuted.Click += delegate { muted.Clear(); SaveSettings(); };
+        miTest = new ToolStripMenuItem("Send test notification");
+        miTest.BackColor = Theme.Panel;
+        miTest.ForeColor = Theme.Fg;
+        miTest.Click += delegate { TestNotifications(); };
+        notifySub.Items.Add(miTest);
+        notifySub.Items.Add(miClearMuted);
+        settingsMenu.Items.Insert(settingsMenu.Items.IndexOf(cbNotify) + 1, notifyMenuItem);
         settingsMenu.Items.Add(new ToolStripSeparator());
 
         colMenuItem = new ToolStripMenuItem("Columns");
@@ -665,6 +977,7 @@ class MainForm : Form
         // Keep the menu open while toggling checkable items so several can be changed in one visit.
         settingsMenu.Closing += KeepMenuOpen;
         colSub.Closing += KeepMenuOpen;
+        notifySub.Closing += KeepMenuOpen;
 
         // Start with Windows: re-read the registry each time the menu opens, write it on change.
         settingsMenu.Opening += delegate
@@ -672,6 +985,8 @@ class MainForm : Form
             syncingStartup = true;
             cbStartup.Checked = Startup.IsEnabled();
             syncingStartup = false;
+            miClearMuted.Text = muted.Count > 0 ? "Clear muted devices (" + muted.Count + ")" : "Clear muted devices";
+            miClearMuted.Enabled = muted.Count > 0;
         };
         cbStartup.CheckedChanged += delegate
         {
@@ -790,6 +1105,13 @@ class MainForm : Form
         l.Add(new KeyValuePair<string, ToolStripMenuItem>("LogToFile", cbLog));
         l.Add(new KeyValuePair<string, ToolStripMenuItem>("AlwaysOnTop", cbTop));
         l.Add(new KeyValuePair<string, ToolStripMenuItem>("CloseToTray", cbTray));
+        l.Add(new KeyValuePair<string, ToolStripMenuItem>("Popups", cbPopup));
+        l.Add(new KeyValuePair<string, ToolStripMenuItem>("QuietWhenInFront", cbQuiet));
+        l.Add(new KeyValuePair<string, ToolStripMenuItem>("PlaySound", cbSound));
+        l.Add(new KeyValuePair<string, ToolStripMenuItem>("Notify.Connect", nConn));
+        l.Add(new KeyValuePair<string, ToolStripMenuItem>("Notify.Disconnect", nDisc));
+        l.Add(new KeyValuePair<string, ToolStripMenuItem>("Notify.Problems", nProb));
+        l.Add(new KeyValuePair<string, ToolStripMenuItem>("StickyProblems", cbSticky));
         for (int i = 0; i < ColNames.Length; i++)
             l.Add(new KeyValuePair<string, ToolStripMenuItem>("Col." + ColNames[i].Replace(":", ""), colItems[i]));
         return l.ToArray();
@@ -852,6 +1174,15 @@ class MainForm : Form
                 if (v == "1" || v == "true") kv.Value.Checked = true;        // handlers apply the effect
                 else if (v == "0" || v == "false") kv.Value.Checked = false;
             }
+            string mv;
+            if (vals.TryGetValue("MutedDevices", out mv))
+            {
+                foreach (string part in mv.Split(','))
+                {
+                    string vp = part.Trim().ToUpperInvariant();
+                    if (vp.Length > 0) muted.Add(vp);
+                }
+            }
             RestoreGeometry(vals);
         }
         catch { }   // unreadable or garbled file: fall back to defaults
@@ -872,6 +1203,7 @@ class MainForm : Form
             lines.Add("WindowWidth=" + b.Width);
             lines.Add("WindowHeight=" + b.Height);
             lines.Add("WindowMaximized=" + (wasMaximized ? "1" : "0"));
+            lines.Add("MutedDevices=" + string.Join(",", new List<string>(muted).ToArray()));
             File.WriteAllLines(iniPath, lines.ToArray());
         }
         catch { }   // read-only folder etc.: settings just won't persist
@@ -974,8 +1306,13 @@ class MainForm : Form
     {
         Point p = Cursor.Position;
         ToolStripItem it = settingsMenu.GetItemAt(settingsMenu.PointToClient(p));
-        if ((it == null || it == colMenuItem) && colSub.Visible)
-            it = colSub.GetItemAt(colSub.PointToClient(p));
+        if (it == null || it == colMenuItem || it == notifyMenuItem)
+        {
+            ToolStripItem sub = null;
+            if (colSub.Visible) sub = colSub.GetItemAt(colSub.PointToClient(p));
+            if (sub == null && notifySub.Visible) sub = notifySub.GetItemAt(notifySub.PointToClient(p));
+            if (sub != null) it = sub;
+        }
         return it;
     }
 
@@ -1218,6 +1555,8 @@ class MainForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        foreach (ToastForm t in new List<ToastForm>(toasts)) { try { t.Close(); } catch { } }
+        toasts.Clear();
         tray.Visible = false;
         tray.Dispose();
         base.OnFormClosed(e);
@@ -1320,6 +1659,9 @@ class MainForm : Form
         KeepView(anchor, events.Count);
         UpdateHint();
 
+        TrackProblems(removed, arrived, changed);
+        CheckFlapping(arrived);
+
         string note = null;
         if (events.Count > 0)
         {
@@ -1344,19 +1686,201 @@ class MainForm : Form
         return string.Join(", ", parts.ToArray());
     }
 
+    // ---- notifications ----
+
+    static string VidPid(string id)
+    {
+        Match m = Regex.Match(id, "VID_([0-9A-Fa-f]{4})[&+]PID_([0-9A-Fa-f]{4})");
+        return m.Success ? (m.Groups[1].Value + ":" + m.Groups[2].Value).ToUpperInvariant() : "";
+    }
+
+    static string PortOf(Dev d)
+    {
+        Match m = Regex.Match(d.Name, "\\((COM\\d+)\\)");
+        return m.Success ? m.Groups[1].Value : null;
+    }
+
+    bool IsMuted(Dev d)
+    {
+        string v = VidPid(d.Id);
+        return v.Length > 0 && muted.Contains(v);
+    }
+
+    List<string> SelectedVidPids()
+    {
+        List<string> res = new List<string>();
+        foreach (ListViewItem it in list.SelectedItems)
+        {
+            RowInfo ri = it.Tag as RowInfo;
+            if (ri == null) continue;
+            string v = VidPid(ri.Id);
+            if (v.Length > 0 && !res.Contains(v)) res.Add(v);
+        }
+        return res;
+    }
+
+    void MuteSelected()
+    {
+        List<string> vps = SelectedVidPids();
+        if (vps.Count == 0) return;
+        foreach (string v in vps) muted.Add(v);
+        SaveSettings();
+        ToastForm t = new ToastForm();
+        t.Head = "MUTED";
+        t.Accent = Theme.Purple;
+        t.Title = string.Join(", ", vps.ToArray());
+        t.Stamp = DateTime.Now.ToString("HH:mm:ss");
+        t.AddLine("No more notifications for this device.", Theme.Dim);
+        t.AddLine("Undo: gear > Notification options.", Theme.Dim);
+        t.DurationMs = 5000;
+        ShowToast(t);
+    }
+
+    bool QuietNow()
+    {
+        return cbQuiet.Checked && Visible && WindowState != FormWindowState.Minimized && Form.ActiveForm == this;
+    }
+
+    bool KindEnabled(string kind)
+    {
+        if (kind == "Connected" || kind == "Reconnected") return nConn.Checked;
+        if (kind == "Disconnected") return nDisc.Checked;
+        return nProb.Checked;   // Problem, Changed, Recovered
+    }
+
+    static Color KindColor(string kind)
+    {
+        switch (kind)
+        {
+            case "Connected": return Theme.Green;
+            case "Recovered": return Theme.Green;
+            case "Disconnected": return Theme.Red;
+            case "Problem": return Theme.Orange;
+            default: return Theme.Cyan;   // Reconnected, Changed
+        }
+    }
+
+    static NoteItem MakeItem(string kind, Dev d, double secs)
+    {
+        NoteItem n = new NoteItem();
+        n.Kind = kind;
+        n.D = d;
+        n.Secs = secs;
+        return n;
+    }
+
+    // Remember when a device went into an error state so a later recovery can say how long it took,
+    // and close any problem popup that is no longer true (device removed or working again).
+    void TrackProblems(List<Dev> removed, List<Dev> arrived, List<Dev> changed)
+    {
+        DateTime now = DateTime.Now;
+        foreach (Dev d in removed)
+        {
+            problemSince.Remove(d.Id);
+            DismissToastsFor(d.Id);
+        }
+        foreach (Dev d in arrived)
+        {
+            if (d.Code != 0) { if (!problemSince.ContainsKey(d.Id)) problemSince[d.Id] = now; }
+            else problemSince.Remove(d.Id);
+        }
+        foreach (Dev d in changed)
+        {
+            DateTime since;
+            if (d.Code != 0)
+            {
+                if (!problemSince.ContainsKey(d.Id)) problemSince[d.Id] = now;
+            }
+            else if (problemSince.TryGetValue(d.Id, out since))
+            {
+                recoveredSecs[d.Id] = (now - since).TotalSeconds;
+                problemSince.Remove(d.Id);
+                DismissToastsFor(d.Id);
+            }
+        }
+    }
+
+    // A device that keeps reconnecting is almost always a cable, hub or power problem.
+    void CheckFlapping(List<Dev> arrived)
+    {
+        DateTime now = DateTime.Now;
+        foreach (Dev d in arrived)
+        {
+            if (!Show(d) || Regex.IsMatch(d.Id, "&MI_\\d\\d")) continue;   // top-level devices only
+            List<DateTime> times;
+            if (!arrivalTimes.TryGetValue(d.Id, out times))
+            {
+                times = new List<DateTime>();
+                arrivalTimes[d.Id] = times;
+            }
+            times.Add(now);
+            times.RemoveAll(delegate(DateTime t) { return (now - t).TotalSeconds > FlapWindowSec; });
+            DateTime last;
+            if (times.Count >= FlapCount && (!flapAlerted.TryGetValue(d.Id, out last) || (now - last).TotalSeconds > FlapWindowSec))
+            {
+                flapAlerted[d.Id] = now;
+                NotifyFlap(d, times.Count, (now - times[0]).TotalSeconds);
+            }
+        }
+    }
+
+    void NotifyFlap(Dev d, int count, double span)
+    {
+        if (!cbNotify.Checked || !nProb.Checked || IsMuted(d)) return;
+        string msg = count + " connects in " + span.ToString("0") + " s";
+        if (cbPopup.Checked)
+        {
+            ToastForm t = new ToastForm();
+            t.Head = "FLAPPING";
+            t.Accent = Theme.Orange;
+            t.Title = d.Name;
+            t.RowId = d.Id;
+            t.Stamp = DateTime.Now.ToString("HH:mm:ss");
+            t.AddLine(msg, Theme.Orange);
+            t.AddLine("Check the cable, hub or power.", Theme.Dim);
+            t.CopyText = PortOf(d);
+            t.DurationMs = 12000;
+            t.OnOpen = OpenToast;
+            ShowToast(t);
+        }
+        else
+        {
+            tray.ShowBalloonTip(4000, "USB device flapping", d.Name + "\n" + msg + ". Check the cable, hub or power.", ToolTipIcon.Warning);
+        }
+        PlayKindSound("Problem");
+    }
+
     void TryNotify(List<Dev> removed, List<Dev> arrived, List<Dev> changed)
     {
         if (!cbNotify.Checked) return;
 
         List<Dev> r = new List<Dev>(), a = new List<Dev>(), c = new List<Dev>();
-        foreach (Dev d in removed) if (Show(d)) r.Add(d);
-        foreach (Dev d in arrived) if (Show(d)) a.Add(d);
-        foreach (Dev d in changed) if (Show(d)) c.Add(d);
+        foreach (Dev d in removed) if (Show(d) && !IsMuted(d)) r.Add(d);
+        foreach (Dev d in arrived) if (Show(d) && !IsMuted(d)) a.Add(d);
+        foreach (Dev d in changed) if (Show(d) && !IsMuted(d)) c.Add(d);
         if (r.Count + a.Count + c.Count == 0) return;
+
+        // Errors are never held back by the throttle: show them right away.
+        List<Dev> pa = new List<Dev>(), pc = new List<Dev>();
+        for (int i = a.Count - 1; i >= 0; i--)
+            if (a[i].Code != 0) { pa.Insert(0, a[i]); a.RemoveAt(i); }
+        for (int i = c.Count - 1; i >= 0; i--)
+            if (c[i].Code != 0) { pc.Insert(0, c[i]); c.RemoveAt(i); }
+        if (pa.Count + pc.Count > 0) Notify(new List<Dev>(), pa, pc, false);
+        if (r.Count + a.Count + c.Count == 0) return;
+
+        // UsbWatch popups condense on their own: everything joins the activity card that is already
+        // on screen, so they skip the holdoff. The holdoff below is for Windows balloons, which can't
+        // be updated once shown.
+        if (cbPopup.Checked)
+        {
+            Notify(r, a, c, false);
+            return;
+        }
 
         if (inHoldoff)
         {
-            // Collect for the summary toast (the rows still show up in the list right away).
+            // Collect for the summary notification (the rows still show up in the list right away).
             pRemoved.AddRange(r);
             pArrived.AddRange(a);
             pChanged.AddRange(c);
@@ -1389,36 +1913,333 @@ class MainForm : Form
 
     void Notify(List<Dev> removed, List<Dev> arrived, List<Dev> changed, bool summary)
     {
-        int total = removed.Count + arrived.Count + changed.Count;
-
         // A device that left and came back inside the same batch is a reconnect, not two events.
         HashSet<string> removedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         HashSet<string> arrivedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (Dev d in removed) removedIds.Add(d.Id);
         foreach (Dev d in arrived) arrivedIds.Add(d.Id);
 
-        List<Dev> back = new List<Dev>(), newOnes = new List<Dev>(), gone = new List<Dev>();
+        List<NoteItem> items = new List<NoteItem>();
         foreach (Dev d in arrived)
         {
-            if (removedIds.Contains(d.Id)) back.Add(d); else newOnes.Add(d);
+            bool back = removedIds.Contains(d.Id);
+            items.Add(MakeItem(d.Code != 0 ? "Problem" : back ? "Reconnected" : "Connected", d, 0));
         }
         foreach (Dev d in removed)
-            if (!arrivedIds.Contains(d.Id)) gone.Add(d);
+            if (!arrivedIds.Contains(d.Id)) items.Add(MakeItem("Disconnected", d, 0));
+        foreach (Dev d in changed)
+        {
+            double secs;
+            if (d.Code != 0) items.Add(MakeItem("Problem", d, 0));
+            else if (recoveredSecs.TryGetValue(d.Id, out secs))
+            {
+                recoveredSecs.Remove(d.Id);
+                items.Add(MakeItem("Recovered", d, secs));
+            }
+            else items.Add(MakeItem("Changed", d, 0));
+        }
 
-        bool bad = false;
-        foreach (Dev d in arrived) if (d.Code != 0) bad = true;
-        foreach (Dev d in changed) if (d.Code != 0) bad = true;
+        items = GroupInterfaces(items);
+        items.RemoveAll(delegate(NoteItem n) { return !KindEnabled(n.Kind); });
+        if (items.Count == 0) return;
 
+        bool problem = items.Exists(delegate(NoteItem n) { return n.Kind == "Problem"; });
+        if (!problem && QuietNow()) return;   // you are already looking at the list
+
+        if (cbPopup.Checked) ShowPopups(items);   // plays its own sound
+        else
+        {
+            PlayKindSound(problem ? "Problem" : items[0].Kind);
+            ShowBalloon(items, summary, problem);
+        }
+    }
+
+    static bool IsHub(Dev d)
+    {
+        return d.Id.StartsWith("USB\\ROOT_HUB", StringComparison.OrdinalIgnoreCase)
+            || (d.Name != null && d.Name.IndexOf("USB Hub", StringComparison.OrdinalIgnoreCase) >= 0);
+    }
+
+    // Same event for folding purposes: a device that reconnects while its card is up turns into
+    // "Reconnected", and its interfaces arriving a moment later as "Connected" still belong to it.
+    static bool SameEvent(string a, string b)
+    {
+        if (a == b) return true;
+        bool ca = a == "Connected" || a == "Reconnected", cb = b == "Connected" || b == "Reconnected";
+        return ca && cb;
+    }
+
+    // A composite device (a mouse, a keyboard, a dev board) produces one row for the device plus one per
+    // interface (&MI_xx). When the parent is in the same batch with the same event, fold the interface
+    // rows into it so one plug-in is one notification. Interface rows with a different event (for
+    // example an error on one interface) stay separate. The list still shows every row.
+    List<NoteItem> GroupInterfaces(List<NoteItem> items)
+    {
+        List<NoteItem> res = new List<NoteItem>();
+        foreach (NoteItem n in items)
+        {
+            if (Regex.IsMatch(n.D.Id, "&MI_\\d\\d"))
+            {
+                string vp = VidPid(n.D.Id);
+                NoteItem parent = null;
+                if (vp.Length > 0)
+                {
+                    foreach (NoteItem o in items)
+                    {
+                        if (o != n && SameEvent(o.Kind, n.Kind) && !Regex.IsMatch(o.D.Id, "&MI_\\d\\d") && VidPid(o.D.Id) == vp)
+                        {
+                            parent = o;
+                            break;
+                        }
+                    }
+                }
+                if (parent != null) { parent.Extra++; continue; }
+            }
+            res.Add(n);
+        }
+        return res;
+    }
+
+    // Shows the popups without plugging anything in: a device with a hub that came along, a failed
+    // device, and 1.5 s later a second device that joins the first card. Ignores the filters, mutes and
+    // "skip while in front", but follows the popup/balloon and sound options.
+    void TestNotifications()
+    {
+        Dev kb = TestDev("USB\\VID_1234&PID_0001\\TEST", "Test Keyboard", "HIDClass", 0);
+        Dev hub = TestDev("USB\\ROOT_HUB30\\TEST", "USB Root Hub (USB 3.0)", "USB", 0);
+        Dev ser = TestDev("USB\\VID_1234&PID_5678\\TEST", "Test Serial Device (COM7)", "Ports", 0);
+        Dev bad = TestDev("USB\\VID_DEAD&PID_BEEF\\TEST", "Test Device (enumeration failed)", "USB", 43);
+        List<NoteItem> items = new List<NoteItem>();
+        items.Add(MakeItem("Connected", kb, 0));
+        items.Add(MakeItem("Connected", hub, 0));
+        items.Add(MakeItem("Problem", bad, 0));
+        if (!cbPopup.Checked)
+        {
+            items.Add(MakeItem("Connected", ser, 0));
+            PlayKindSound("Problem");
+            ShowBalloon(items, false, true);
+            return;
+        }
+        ShowPopups(items);
+        System.Windows.Forms.Timer later = new System.Windows.Forms.Timer();
+        later.Interval = 1500;
+        later.Tick += delegate
+        {
+            later.Stop();
+            later.Dispose();
+            List<NoteItem> more = new List<NoteItem>();
+            more.Add(MakeItem("Connected", ser, 0));
+            ShowPopups(more);
+        };
+        later.Start();
+    }
+
+    static Dev TestDev(string id, string name, string cls, int code)
+    {
+        Dev d = new Dev();
+        d.Id = id;
+        d.Name = name;
+        d.Class = cls;
+        d.Code = code;
+        return d;
+    }
+
+    // Errors get popups of their own: they can stay until clicked, and close themselves when the device
+    // is unplugged or recovers. Everything else goes on one activity card, which grows while it is up.
+    void ShowPopups(List<NoteItem> items)
+    {
+        List<NoteItem> probs = new List<NoteItem>(), rest = new List<NoteItem>();
+        foreach (NoteItem n in items) (n.Kind == "Problem" ? probs : rest).Add(n);
+
+        if (probs.Count > 0)
+        {
+            PlayKindSound("Problem");
+            if (probs.Count <= 3) foreach (NoteItem n in probs) ShowToast(BuildToast(n));
+            else ShowProblemSummary(probs);
+        }
+        if (rest.Count > 0) AddToCard(rest, probs.Count == 0);
+    }
+
+    void ShowProblemSummary(List<NoteItem> probs)
+    {
+        ToastForm t = new ToastForm();
+        t.Head = "USB PROBLEMS";
+        t.Accent = Theme.Orange;
+        t.Title = probs.Count + " devices with problems";
+        t.Stamp = DateTime.Now.ToString("HH:mm:ss");
+        t.Sticky = cbSticky.Checked;
+        if (!t.Sticky) t.DurationMs = 30000;
+        t.OnOpen = OpenToast;
+        t.RowId = probs[0].D.Id;
+        for (int i = 0; i < 3; i++)
+            t.AddLine("! " + probs[i].D.Name + "  (error " + probs[i].D.Code + ")", Theme.Orange);
+        t.AddLine("(+" + (probs.Count - 3) + " more, see the list)", Theme.Dim);
+        ShowToast(t);
+    }
+
+    // Adds events to the activity card on screen, or opens a new card if there is none. Joining an
+    // open card restarts its countdown, so a burst of changes stays in one box.
+    void AddToCard(List<NoteItem> add, bool sound)
+    {
+        bool fresh = liveCard == null || liveCard.IsClosing;
+        if (fresh)
+        {
+            liveCard = new ToastForm();
+            liveCard.Items = new List<NoteItem>();
+        }
+        foreach (NoteItem n in add) MergeItem(liveCard.Items, n);
+        liveCard.Items = GroupInterfaces(liveCard.Items);
+        FillCard(liveCard);
+        if (fresh)
+        {
+            if (sound) PlayKindSound(add[0].Kind);
+            ShowToast(liveCard);
+        }
+        else
+        {
+            liveCard.Prepare();
+            liveCard.Invalidate();
+            Restack();
+        }
+    }
+
+    // A device already on the card is updated in place rather than listed twice. If it was removed
+    // and is back, it reads as reconnected.
+    static void MergeItem(List<NoteItem> list, NoteItem n)
+    {
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (!string.Equals(list[i].D.Id, n.D.Id, StringComparison.OrdinalIgnoreCase)) continue;
+            if (list[i].Kind == "Disconnected" && n.Kind == "Connected") n.Kind = "Reconnected";
+            list[i] = n;
+            return;
+        }
+        list.Add(n);
+    }
+
+    // One device looks like a normal single popup. Several become a list, newest first. Hubs that
+    // came along with a real device (a USB-C port often brings its root hub) fold into a "+ 1 USB hub" line.
+    void FillCard(ToastForm t)
+    {
+        List<NoteItem> devs = new List<NoteItem>(), hubs = new List<NoteItem>();
+        foreach (NoteItem n in t.Items) (IsHub(n.D) ? hubs : devs).Add(n);
+        if (devs.Count == 0)
+        {
+            devs = hubs;
+            hubs = new List<NoteItem>();
+        }
+
+        t.ResetContent();
+        if (devs.Count == 1) FillOne(t, devs[0]);
+        else
+        {
+            int nc = 0, nd = 0, nr = 0, no = 0;
+            foreach (NoteItem n in devs)
+            {
+                if (n.Kind == "Connected" || n.Kind == "Reconnected") nc++;
+                else if (n.Kind == "Disconnected") nd++;
+                else if (n.Kind == "Recovered") nr++;
+                else no++;
+            }
+            List<string> parts = new List<string>();
+            if (nc > 0) parts.Add(nc + " connected");
+            if (nd > 0) parts.Add(nd + " disconnected");
+            if (nr > 0) parts.Add(nr + " recovered");
+            if (no > 0) parts.Add(no + " changed");
+
+            t.Head = "USB ACTIVITY";
+            t.Accent = nd + nr + no == 0 ? Theme.Green : nc + nr + no == 0 ? Theme.Red : Theme.Purple;
+            t.Title = string.Join(", ", parts.ToArray());
+            t.Stamp = DateTime.Now.ToString("HH:mm:ss");
+            t.OnOpen = OpenToast;
+
+            int show = devs.Count <= MaxCardLines ? devs.Count : MaxCardLines - 1;
+            for (int i = devs.Count - 1; i >= devs.Count - show; i--)
+            {
+                NoteItem n = devs[i];
+                string mark = n.Kind == "Disconnected" ? "- " : n.Kind == "Changed" ? "~ " : "+ ";
+                string suffix = n.Kind == "Reconnected" ? "  (reconnected)"
+                    : n.Kind == "Recovered" ? "  (OK after ~" + n.Secs.ToString("0.0") + " s)" : "";
+                t.AddLine(mark + n.D.Name + suffix, KindColor(n.Kind));
+                if (t.RowId == null) t.RowId = n.D.Id;
+                if (t.CopyText == null && n.Kind != "Disconnected") t.CopyText = PortOf(n.D);
+            }
+            if (devs.Count > show) t.AddLine("(+" + (devs.Count - show) + " more, see the list)", Theme.Dim);
+        }
+        if (hubs.Count > 0) t.AddLine("+ " + hubs.Count + " USB hub" + (hubs.Count == 1 ? "" : "s"), Theme.Dim);
+    }
+
+    ToastForm BuildToast(NoteItem n)
+    {
+        ToastForm t = new ToastForm();
+        FillOne(t, n);
+        return t;
+    }
+
+    // A single-device popup (also the activity card while it holds one device).
+    void FillOne(ToastForm t, NoteItem n)
+    {
+        Dev d = n.D;
+        t.Head = n.Kind.ToUpperInvariant();
+        t.Accent = KindColor(n.Kind);
+        t.Title = d.Name;
+        t.RowId = d.Id;
+        t.Stamp = DateTime.Now.ToString("HH:mm:ss");
+        t.OnOpen = OpenToast;
+
+        string port = PortOf(d);
+        string vp = VidPid(d.Id);
+        List<string> bits = new List<string>();
+        if (port != null) bits.Add(port);
+        if (vp.Length > 0) bits.Add(vp);
+        if (bits.Count > 0) t.AddLine(string.Join("  \u00B7  ", bits.ToArray()), Theme.Dim);
+        if (n.Extra > 0) t.AddLine("+ " + n.Extra + " interface" + (n.Extra == 1 ? "" : "s"), Theme.Dim);
+        t.CopyText = port;
+
+        string errText;
+        switch (n.Kind)
+        {
+            case "Connected":
+            case "Reconnected":
+                t.AddLine("enumerated OK", Theme.Green);
+                t.DurationMs = 5000;
+                break;
+            case "Disconnected":
+                t.AddLine("disconnected", Theme.Red);
+                t.CopyText = null;
+                t.DurationMs = 4000;
+                break;
+            case "Recovered":
+                t.AddLine("OK after ~" + n.Secs.ToString("0.0") + " s", Theme.Green);
+                break;
+            case "Problem":
+                t.AddLine("ERROR " + d.Code, Theme.Orange);
+                if (Problems.TryGetValue(d.Code, out errText)) t.AddLine(errText, Theme.Orange);
+                t.Sticky = cbSticky.Checked;
+                if (!t.Sticky) t.DurationMs = 30000;
+                t.DevId = d.Id;
+                break;
+            default:
+                t.AddLine("status updated", Theme.Cyan);
+                break;
+        }
+    }
+
+    void ShowBalloon(List<NoteItem> items, bool summary, bool problem)
+    {
         StringBuilder sb = new StringBuilder();
-        AppendNames(sb, "Connected", newOnes);
-        AppendNames(sb, "Reconnected", back);
-        AppendNames(sb, "Disconnected", gone);
-        AppendNames(sb, "Changed", changed);
-        string title = bad ? "USB device problem"
-            : summary ? "USB: " + total + " more change" + (total == 1 ? "" : "s")
+        string[] kinds = { "Connected", "Reconnected", "Disconnected", "Recovered", "Changed", "Problem" };
+        foreach (string k in kinds)
+        {
+            List<Dev> ds = new List<Dev>();
+            foreach (NoteItem n in items) if (n.Kind == k) ds.Add(n.D);
+            AppendNames(sb, k, ds);
+        }
+        string title = problem ? "USB device problem"
+            : summary ? "USB: " + items.Count + " more change" + (items.Count == 1 ? "" : "s")
             : "USB change";
         tray.ShowBalloonTip(3000, title, sb.ToString().Trim(),
-            bad ? ToolTipIcon.Warning : ToolTipIcon.Info);
+            problem ? ToolTipIcon.Warning : ToolTipIcon.Info);
     }
 
     void AppendNames(StringBuilder sb, string label, List<Dev> devs)
@@ -1432,6 +2253,90 @@ class MainForm : Form
         }
         if (devs.Count > 2) sb.Append(" (+" + (devs.Count - 2) + " more)");
         sb.AppendLine();
+    }
+
+    void PlayKindSound(string kind)
+    {
+        if (!cbSound.Checked) return;
+        string file = kind == "Problem" ? "Windows Hardware Fail.wav"
+            : kind == "Disconnected" ? "Windows Hardware Remove.wav"
+            : "Windows Hardware Insert.wav";
+        try
+        {
+            string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), Path.Combine("Media", file));
+            if (File.Exists(path))
+            {
+                soundPlayer = new System.Media.SoundPlayer(path);
+                soundPlayer.Play();
+            }
+            else System.Media.SystemSounds.Asterisk.Play();
+        }
+        catch { }
+    }
+
+    // ---- popup stack (bottom-right of the primary screen, newest nearest the corner) ----
+
+    void ShowToast(ToastForm t)
+    {
+        t.Prepare();
+        if (t.DevId != null) DismissToastsFor(t.DevId);   // a newer state replaces the old problem popup
+        while (toasts.Count >= MaxToasts)
+        {
+            ToastForm old = toasts[0];
+            toasts.RemoveAt(0);
+            old.Dismiss();
+        }
+        toasts.Add(t);
+        t.FormClosed += delegate { toasts.Remove(t); Restack(); };
+        Restack();
+        t.Show();
+    }
+
+    void DismissToastsFor(string id)
+    {
+        for (int i = toasts.Count - 1; i >= 0; i--)
+        {
+            if (!string.Equals(toasts[i].DevId, id, StringComparison.OrdinalIgnoreCase)) continue;
+            ToastForm t = toasts[i];
+            toasts.RemoveAt(i);
+            t.Dismiss();
+        }
+        Restack();
+    }
+
+    void Restack()
+    {
+        Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+        int y = wa.Bottom - 12;
+        for (int i = toasts.Count - 1; i >= 0; i--)
+        {
+            ToastForm t = toasts[i];
+            y -= t.Height;
+            t.Location = new Point(wa.Right - t.Width - 12, y);
+            y -= 8;
+        }
+    }
+
+    // Clicking a popup: bring the window forward and select that device's newest row.
+    void OpenToast(ToastForm f)
+    {
+        BringToView();
+        if (f.RowId != null) SelectLatestRow(f.RowId);
+    }
+
+    void SelectLatestRow(string id)
+    {
+        foreach (ListViewItem it in list.Items)
+        {
+            RowInfo ri = it.Tag as RowInfo;
+            if (ri == null || !string.Equals(ri.Id, id, StringComparison.OrdinalIgnoreCase)) continue;
+            list.SelectedItems.Clear();
+            it.Selected = true;
+            it.Focused = true;
+            it.EnsureVisible();
+            list.Focus();
+            return;
+        }
     }
 
     void SetStatus(int count, int problems, string note)

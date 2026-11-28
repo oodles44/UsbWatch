@@ -8,7 +8,8 @@ A small, dark-themed Windows tool that shows USB devices as they connect and dis
 - **Live event table.** Every arrival, removal and status change is a timestamped row, newest on top, color-coded: green arrived, red removed, cyan changed, orange problem.
 - **Enumeration problems explained.** Windows error codes are spelled out ("ERROR 43: reported problems (enumeration failure)") instead of left as bare numbers.
 - **COM ports at a glance.** Serial devices show their `COMn` port in its own column.
-- **Quiet notifications.** The first change pops a toast immediately. Everything else in the same burst (a dock or hub produces many events) is collapsed into one summary toast. Clicking a toast brings the window forward.
+- **Useful popups.** Dark, color-coded popups appear bottom-right without stealing focus, showing the device, its COM port, VID:PID and whether it enumerated OK. Click one to jump to that device's row, or use its chip to copy the COM port. Problems stay up until clicked (optional). A composite device and its interfaces count as one notification. A device that errors and then recovers reports how long it took, and one that keeps reconnecting is flagged as flapping.
+- **One box, not a pile.** Devices that change together share one popup, and a device that connects while that popup is up joins it instead of opening another. A hub that shows up alongside a device (USB-C ports often bring their root hub) folds into a "+ 1 USB hub" line. Errors get their own popup and are never held back. Popups can be skipped while the window is in front, filtered by connect / disconnect / problems, or muted per device.
 - **Runs in the tray.** Closing the window can hide it to the tray; right-click the tray icon to exit.
 - **Remembers your setup.** Toggles, visible columns and window size/position are saved to `UsbWatch.ini` next to the exe.
 
@@ -35,11 +36,12 @@ The toolbar has **Pause**, **List current** (shows what is plugged in right now)
 | Always on top | Keep the window above others |
 | Close to tray | X hides to the tray instead of exiting |
 | Start with Windows (in tray) | Launch at sign-in, hidden in the tray (see below) |
+| Notification options | UsbWatch popups or Windows balloons, skip while the window is in front, problems stay until clicked, optional sound, notify on connect / disconnect / problems, send test notification, clear muted devices |
 | Columns | Choose any of Time, Event, Device, Class, VID:PID, Port, Status |
 | Copy all rows | Copy the whole list to the clipboard |
 | About | Version and changelog |
 
-Select rows and press Ctrl+C, or right-click, to copy a row or its full device instance ID.
+Select rows and press Ctrl+C, or right-click, to copy a row or its full device instance ID. Right-click also offers **Mute notifications for this device** (by VID:PID); muted devices still appear in the list, and the mute list is saved to `UsbWatch.ini`.
 
 ### Starting with Windows
 
@@ -62,6 +64,7 @@ Windows device-change messages trigger an immediate refresh, and a 2-second back
 ## Limitations
 
 - It reports devices Windows has created a device entry for. A port that resets without ever creating a device node will not show up; for that, look at the Kernel-PnP log in Event Viewer (`Applications and Services Logs > Microsoft > Windows > Kernel-PnP > Configuration`).
+- UsbWatch popups are drawn by the app itself, so they do not follow Windows Focus Assist / Do Not Disturb and do not appear in Action Center history. Switch to Windows balloons in Notification options if you prefer that. Windows already plays its own connect and disconnect sounds, so the optional UsbWatch sound is off by default.
 - The executable is unsigned, so Windows SmartScreen may warn the first time you run a copy you built or downloaded ("More info", then "Run anyway").
 - Developed and tested on Windows 11. On older Windows 10 builds the dark title bar and scrollbars may stay light.
 
