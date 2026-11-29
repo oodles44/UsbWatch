@@ -39,7 +39,419 @@ class Dev
 class RowInfo
 {
     public string Id, Event;
+    public string Name;   // the Windows name, so the row can be relabelled when its nickname changes
     public int Code;
+}
+
+// A user-given nickname for a device, keyed by its device instance ID (stable for a device with a
+// serial number; tied to the USB port for one without). Saved as Nickname.N lines in UsbWatch.ini.
+class PortLabel
+{
+    public string Id, Name, WinName, LastPort;
+    public DateTime LastSeen;
+}
+
+// One line in the Device nicknames window: a nicknamed device, or a connected COM device without one.
+class NameRow
+{
+    public string Id, Label, Port, WinName, Seen;
+    public bool Connected;
+}
+
+// Dark title bar and flat buttons for the small dialogs.
+static class DarkUi
+{
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    static extern int SetWindowTheme(IntPtr hWnd, string appName, string idList);
+
+    public static void TitleBar(IntPtr h)
+    {
+        try
+        {
+            int on = 1;
+            if (DwmSetWindowAttribute(h, 20, ref on, 4) != 0) DwmSetWindowAttribute(h, 19, ref on, 4);
+            int cap = 0x002C2221;   // #21222c (Windows 11 only; ignored elsewhere)
+            DwmSetWindowAttribute(h, 35, ref cap, 4);
+            int txt = 0x00F2F8F8;   // #f8f8f2
+            DwmSetWindowAttribute(h, 36, ref txt, 4);
+        }
+        catch { }
+    }
+
+    public static void Scrollbars(Control c)
+    {
+        try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch { }
+    }
+
+    public static Button MakeButton(string text, int width)
+    {
+        Button b = new Button();
+        b.Text = text;
+        b.FlatStyle = FlatStyle.Flat;
+        b.FlatAppearance.BorderSize = 0;
+        b.FlatAppearance.MouseOverBackColor = Theme.Comment;
+        b.FlatAppearance.MouseDownBackColor = Theme.Purple;
+        b.BackColor = Theme.Line;
+        b.ForeColor = Theme.Fg;
+        b.Size = new Size(width, 28);
+        b.Cursor = Cursors.Hand;
+        return b;
+    }
+}
+
+// Asks for a device's nickname. Result: the new nickname, "" to remove it, or null when cancelled.
+class NameForm : Form
+{
+    TextBox box;
+    public string Result;
+
+    public NameForm(string port, string winName, string vidpid, string current, bool hasSerial, bool isInterface)
+    {
+        Text = "Nickname " + (port ?? "device");
+        Font = new Font("Segoe UI", 9f);
+        BackColor = Theme.Bg;
+        ForeColor = Theme.Fg;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        TopMost = true;
+        StartPosition = FormStartPosition.CenterScreen;
+
+        Label head = new Label();
+        head.Text = "Nickname " + (port ?? "this device");
+        head.Font = new Font("Segoe UI Semibold", 12f);
+        head.ForeColor = Theme.Purple;
+        head.AutoSize = true;
+        head.Location = new Point(18, 14);
+        Controls.Add(head);
+
+        Label sub = new Label();
+        sub.Text = winName + (vidpid.Length > 0 ? "   ·   " + vidpid : "");
+        sub.ForeColor = Theme.Dim;
+        sub.AutoEllipsis = true;
+        sub.Size = new Size(384, 18);
+        sub.Location = new Point(20, 44);
+        Controls.Add(sub);
+
+        box = new TextBox();
+        box.Text = current ?? "";
+        box.MaxLength = 40;
+        box.BackColor = Theme.Panel;
+        box.ForeColor = Theme.Fg;
+        box.BorderStyle = BorderStyle.FixedSingle;
+        box.Font = new Font("Segoe UI", 10.5f);
+        box.Size = new Size(384, 26);
+        box.Location = new Point(20, 72);
+        Controls.Add(box);
+
+        int y = 108;
+        Label hint = new Label();
+        hint.Text = port != null
+            ? "Shown as \"nickname (" + port + ")\" in the list and popups. Leave empty to remove it."
+            : "Shown instead of the Windows name in the list and popups. Leave empty to remove it.";
+        hint.ForeColor = Theme.Comment;
+        hint.Size = new Size(384, 18);
+        hint.Location = new Point(20, y);
+        Controls.Add(hint);
+        y += 22;
+
+        if (!hasSerial)
+        {
+            Label warn = new Label();
+            warn.Text = "This device has no serial number, so Windows identifies it by the USB port it is in. "
+                + "The nickname only applies while it is plugged into this same port.";
+            warn.ForeColor = Theme.Orange;
+            warn.Size = new Size(384, 36);
+            warn.Location = new Point(20, y);
+            Controls.Add(warn);
+            y += 42;
+        }
+
+        if (isInterface)
+        {
+            Label part = new Label();
+            part.Text = "This row is one interface of a composite device. The nickname labels this interface only, "
+                + "not the device's other rows.";
+            part.ForeColor = Theme.Dim;
+            part.Size = new Size(384, 36);
+            part.Location = new Point(20, y);
+            Controls.Add(part);
+            y += 42;
+        }
+
+        y += 8;
+        Button save = DarkUi.MakeButton("Save", 88);
+        save.Location = new Point(316, y);
+        save.Click += delegate { Result = box.Text.Trim(); DialogResult = DialogResult.OK; };
+        Controls.Add(save);
+
+        Button cancel = DarkUi.MakeButton("Cancel", 88);
+        cancel.Location = new Point(220, y);
+        cancel.DialogResult = DialogResult.Cancel;
+        Controls.Add(cancel);
+
+        if (current != null)
+        {
+            Button remove = DarkUi.MakeButton("Remove nickname", 128);
+            remove.Location = new Point(20, y);
+            remove.Click += delegate { Result = ""; DialogResult = DialogResult.OK; };
+            Controls.Add(remove);
+        }
+
+        AcceptButton = save;
+        CancelButton = cancel;
+        ClientSize = new Size(424, y + 28 + 16);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        DarkUi.TitleBar(Handle);
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        Activate();   // opened from a popup click while another app may be in front
+        box.Focus();
+        box.SelectAll();
+    }
+}
+
+// gear > Device nicknames: every nicknamed device plus the COM devices connected now, with edit,
+// remove and clear all. Talks to the main window through the callbacks it is given.
+class PortNamesForm : Form
+{
+    ListView view;
+    Label intro;
+    Button rename, remove, clearAll;
+    bool confirmClear, fitting;
+    Func<List<NameRow>> getRows;
+    Func<string, string, bool> nameDevice;   // (id, windows name) -> changed
+    Action<string> removeName;
+    Action clearNames;
+
+    public PortNamesForm(Func<List<NameRow>> getRows, Func<string, string, bool> nameDevice,
+        Action<string> removeName, Action clearNames)
+    {
+        this.getRows = getRows;
+        this.nameDevice = nameDevice;
+        this.removeName = removeName;
+        this.clearNames = clearNames;
+
+        Text = "Device nicknames";
+        Font = new Font("Segoe UI", 9f);
+        BackColor = Theme.Bg;
+        ForeColor = Theme.Fg;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterParent;
+        ClientSize = new Size(720, 400);
+        MinimumSize = new Size(560, 300);
+
+        intro = new Label();
+        intro.Text = "A nickname is just a label for you: UsbWatch shows it in place of the Windows name, with the current "
+            + "COM number. It follows the device, not the number, and changes nothing in Windows.";
+        intro.ForeColor = Theme.Dim;
+        intro.Dock = DockStyle.Top;
+        intro.Padding = new Padding(14, 10, 14, 10);
+
+        view = new ListView();
+        view.View = View.Details;
+        view.FullRowSelect = true;
+        view.MultiSelect = false;
+        view.HideSelection = false;
+        view.BorderStyle = BorderStyle.None;
+        view.BackColor = Theme.Bg;
+        view.ForeColor = Theme.Fg;
+        view.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+        view.OwnerDraw = true;
+        view.Dock = DockStyle.Fill;
+        view.Columns.Add("Nickname", 180);
+        view.Columns.Add("Port", 70);
+        view.Columns.Add("Windows name", 260);
+        view.Columns.Add("Last seen", 150);
+        view.DrawColumnHeader += delegate(object s, DrawListViewColumnHeaderEventArgs e)
+        {
+            using (SolidBrush b = new SolidBrush(Theme.Panel)) e.Graphics.FillRectangle(b, e.Bounds);
+            using (Pen p = new Pen(Theme.Line)) e.Graphics.DrawLine(p, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+            TextRenderer.DrawText(e.Graphics, e.Header.Text, Font, new Rectangle(e.Bounds.X + 6, e.Bounds.Y, e.Bounds.Width - 8, e.Bounds.Height),
+                Theme.Dim, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        };
+        view.DrawItem += delegate(object s, DrawListViewItemEventArgs e) { };   // cells are drawn below
+        view.DrawSubItem += delegate(object s, DrawListViewSubItemEventArgs e)
+        {
+            using (SolidBrush b = new SolidBrush(e.Item.Selected ? Theme.Line : Theme.Bg)) e.Graphics.FillRectangle(b, e.Bounds);
+            NameRow r = (NameRow)e.Item.Tag;
+            Color c = Theme.Fg;
+            if (e.ColumnIndex == 0) c = r.Label != null ? Theme.Purple : Theme.Comment;
+            else if (e.ColumnIndex == 1) c = r.Connected ? Theme.Green : Theme.Dim;
+            else if (e.ColumnIndex >= 2) c = Theme.Dim;
+            TextRenderer.DrawText(e.Graphics, e.SubItem.Text, Font, new Rectangle(e.Bounds.X + 6, e.Bounds.Y, e.Bounds.Width - 8, e.Bounds.Height),
+                c, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        };
+        view.SelectedIndexChanged += delegate { UpdateButtons(); };
+        view.DoubleClick += delegate { RenameSelected(); };
+        view.KeyDown += delegate(object s, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.F2 || e.KeyCode == Keys.Enter) { RenameSelected(); e.Handled = true; }
+            if (e.KeyCode == Keys.Delete) { RemoveSelected(); e.Handled = true; }
+        };
+        view.HandleCreated += delegate { DarkUi.Scrollbars(view); };
+        view.Resize += delegate { FitColumns(); };
+        view.ColumnWidthChanged += delegate(object s, ColumnWidthChangedEventArgs e) { if (e.ColumnIndex != 3) FitColumns(); };
+
+        Panel foot = new Panel();
+        foot.Dock = DockStyle.Bottom;
+        foot.Height = 48;
+        foot.BackColor = Theme.Panel;
+
+        rename = DarkUi.MakeButton("Nickname...", 96);
+        rename.Location = new Point(14, 10);
+        rename.Click += delegate { RenameSelected(); };
+        foot.Controls.Add(rename);
+
+        remove = DarkUi.MakeButton("Remove nickname", 128);
+        remove.Location = new Point(118, 10);
+        remove.Click += delegate { RemoveSelected(); };
+        foot.Controls.Add(remove);
+
+        clearAll = DarkUi.MakeButton("Clear all nicknames", 150);
+        clearAll.Location = new Point(254, 10);
+        clearAll.Click += delegate { ClearAllClicked(); };
+        clearAll.MouseLeave += delegate { ResetClear(); };
+        foot.Controls.Add(clearAll);
+
+        Button close = DarkUi.MakeButton("Close", 88);
+        close.Location = new Point(foot.Width - 88 - 14, 10);
+        close.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        close.DialogResult = DialogResult.OK;
+        foot.Controls.Add(close);
+        CancelButton = close;
+
+        Controls.Add(view);
+        Controls.Add(intro);
+        Controls.Add(foot);
+        close.Location = new Point(ClientSize.Width - 88 - 14, 10);
+        Resize += delegate { FitIntro(); };
+        FitIntro();
+
+        Reload(null);
+        FitColumns();
+    }
+
+    // The intro grows to however many lines it wraps to, with room above and below.
+    void FitIntro()
+    {
+        int w = Math.Max(100, ClientSize.Width - intro.Padding.Horizontal);
+        Size t = TextRenderer.MeasureText(intro.Text, Font, new Size(w, 0), TextFormatFlags.WordBreak);
+        intro.Height = t.Height + intro.Padding.Vertical + 6;
+    }
+
+    // The last column stretches to the right edge, so no unpainted header shows past it.
+    void FitColumns()
+    {
+        if (fitting || view.Columns.Count < 4) return;
+        fitting = true;
+        int used = view.Columns[0].Width + view.Columns[1].Width + view.Columns[2].Width;
+        view.Columns[3].Width = Math.Max(110, view.ClientSize.Width - used);
+        fitting = false;
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        DarkUi.TitleBar(Handle);
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        if (Owner != null) Icon = Owner.Icon;
+    }
+
+    // Called by the main window when devices come or go, so ports and last-seen times stay live.
+    public void RefreshRows()
+    {
+        NameRow r = Selected();
+        int top = view.TopItem != null ? view.TopItem.Index : 0;
+        Reload(r != null ? r.Id : null);
+        if (view.Items.Count > 0) view.TopItem = view.Items[Math.Min(top, view.Items.Count - 1)];
+    }
+
+    NameRow Selected()
+    {
+        return view.SelectedItems.Count == 1 ? (NameRow)view.SelectedItems[0].Tag : null;
+    }
+
+    void Reload(string selectId)
+    {
+        view.BeginUpdate();
+        view.Items.Clear();
+        int named = 0;
+        foreach (NameRow r in getRows())
+        {
+            if (r.Label != null) named++;
+            ListViewItem it = new ListViewItem(new string[] { r.Label ?? "(no nickname)", r.Port, r.WinName, r.Seen });
+            it.Tag = r;
+            view.Items.Add(it);
+            if (selectId != null && string.Equals(r.Id, selectId, StringComparison.OrdinalIgnoreCase)) it.Selected = true;
+        }
+        view.EndUpdate();
+        clearAll.Enabled = named > 0;
+        ResetClear();
+        UpdateButtons();
+    }
+
+    void UpdateButtons()
+    {
+        NameRow r = Selected();
+        rename.Enabled = r != null;
+        rename.Text = r != null && r.Label != null ? "Edit..." : "Nickname...";
+        remove.Enabled = r != null && r.Label != null;
+    }
+
+    void RenameSelected()
+    {
+        NameRow r = Selected();
+        if (r == null) return;
+        if (nameDevice(r.Id, r.WinName)) Reload(r.Id);
+    }
+
+    void RemoveSelected()
+    {
+        NameRow r = Selected();
+        if (r == null || r.Label == null) return;
+        removeName(r.Id);
+        Reload(r.Id);
+    }
+
+    // Two clicks: the first arms it, the second clears. Moving off the button disarms it.
+    void ClearAllClicked()
+    {
+        if (!confirmClear)
+        {
+            confirmClear = true;
+            clearAll.Text = "Click again to clear";
+            clearAll.BackColor = Theme.Red;
+            clearAll.ForeColor = Theme.Bg;
+            return;
+        }
+        clearNames();
+        Reload(null);
+    }
+
+    void ResetClear()
+    {
+        confirmClear = false;
+        clearAll.Text = "Clear all nicknames";
+        clearAll.BackColor = Theme.Line;
+        clearAll.ForeColor = Theme.Fg;
+    }
 }
 
 class NoteItem
@@ -73,6 +485,9 @@ class ToastForm : Form
     public string DevId;      // set on problems: removal or recovery of this device dismisses the popup
     public string RowId;      // list row to select when the popup is clicked
     public string CopyText;   // e.g. "COM7": adds a copy chip
+    public string NameText;   // "nickname" or "edit nickname": adds a chip that calls OnName (COM devices)
+    public Dev NameDev;       // the device that chip names
+    public Action<ToastForm> OnName;
     public bool Sticky;       // stays until clicked
     public int DurationMs = 6000;
     public Action<ToastForm> OnOpen;
@@ -89,6 +504,11 @@ class ToastForm : Form
         Lines.Clear();
         LineColors.Clear();
         CopyText = null;
+        NameText = null;
+        NameDev = null;
+        OnName = null;
+        hotName = false;
+        nameRect = Rectangle.Empty;
         RowId = null;
         DevId = null;
         Sticky = false;
@@ -99,10 +519,10 @@ class ToastForm : Form
         elapsed = 0;
     }
 
-    Rectangle closeRect, chipRect;
+    Rectangle closeRect, chipRect, nameRect;
     System.Windows.Forms.Timer timer;
     int elapsed;
-    bool hover, closing, hotClose, hotChip, copied;
+    bool hover, closing, hotClose, hotChip, hotName, copied;
 
     public ToastForm()
     {
@@ -132,12 +552,27 @@ class ToastForm : Form
         int h = 50 + 17 * Lines.Count + 12;
         ClientSize = new Size(BoxWidth, h);
         closeRect = new Rectangle(BoxWidth - 26, 5, 20, 20);
+        int right = BoxWidth - 12;   // chips sit on the last line, right to left: copy, then name
         if (CopyText != null)
         {
             Size ts = TextRenderer.MeasureText("copy " + CopyText, SmallFont);
             int w = ts.Width + 14;
-            chipRect = new Rectangle(BoxWidth - 12 - w, h - 32, w, 20);
+            chipRect = new Rectangle(right - w, h - 32, w, 20);
+            right = chipRect.Left - 6;
         }
+        if (NameText != null)
+        {
+            int w = TextRenderer.MeasureText(NameText, SmallFont).Width + 14;
+            nameRect = new Rectangle(right - w, h - 32, w, 20);
+        }
+    }
+
+    // Left edge of the chips, so the last text line stops short of them.
+    int ChipsLeft()
+    {
+        if (NameText != null) return nameRect.Left;
+        if (CopyText != null) return chipRect.Left;
+        return BoxWidth;
     }
 
     protected override bool ShowWithoutActivation { get { return true; } }
@@ -217,6 +652,7 @@ class ToastForm : Form
         hover = false;
         hotClose = false;
         hotChip = false;
+        hotName = false;
         if (!Sticky && DurationMs > 0) elapsed = Math.Min(elapsed, Math.Max(0, DurationMs - 2500));
         Invalidate();
     }
@@ -226,10 +662,12 @@ class ToastForm : Form
         base.OnMouseMove(e);
         bool c = closeRect.Contains(e.Location);
         bool k = CopyText != null && chipRect.Contains(e.Location);
-        if (c != hotClose || k != hotChip)
+        bool n = NameText != null && nameRect.Contains(e.Location);
+        if (c != hotClose || k != hotChip || n != hotName)
         {
             hotClose = c;
             hotChip = k;
+            hotName = n;
             Invalidate();
         }
     }
@@ -245,6 +683,13 @@ class ToastForm : Form
             try { Clipboard.SetText(CopyText); } catch { }
             copied = true;
             Invalidate();
+            return;
+        }
+        if (NameText != null && nameRect.Contains(e.Location))
+        {
+            Action<ToastForm> name = OnName;
+            Dismiss();
+            if (name != null) name(this);
             return;
         }
         Action<ToastForm> open = OnOpen;
@@ -279,7 +724,7 @@ class ToastForm : Form
         for (int i = 0; i < Lines.Count; i++)
         {
             Rectangle lr = new Rectangle(16, 50 + 17 * i, BoxWidth - 30, 17);
-            if (CopyText != null && lr.IntersectsWith(chipRect)) lr.Width = chipRect.Left - lr.Left - 8;
+            if (i == Lines.Count - 1 && ChipsLeft() < BoxWidth) lr.Width = ChipsLeft() - lr.Left - 8;
             TextRenderer.DrawText(g, Lines[i], LineFont, lr, LineColors[i], tf);
         }
 
@@ -288,6 +733,14 @@ class ToastForm : Form
             Color cc = copied ? Theme.Green : (hotChip ? Theme.PurpleHi : Theme.Purple);
             using (Pen cp = new Pen(cc)) g.DrawRectangle(cp, chipRect.X, chipRect.Y, chipRect.Width - 1, chipRect.Height - 1);
             TextRenderer.DrawText(g, copied ? "copied" : "copy " + CopyText, SmallFont, chipRect, cc,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        }
+
+        if (NameText != null)
+        {
+            Color nc = hotName ? Theme.PurpleHi : Theme.Purple;
+            using (Pen np = new Pen(nc)) g.DrawRectangle(np, nameRect.X, nameRect.Y, nameRect.Width - 1, nameRect.Height - 1);
+            TextRenderer.DrawText(g, NameText, SmallFont, nameRect, nc,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
         }
 
@@ -705,6 +1158,10 @@ class MainForm : Form
     ToolStripDropDownMenu notifySub;
     ToolStripItem muteItem;
     HashSet<string> muted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // muted VID:PIDs (notifications only)
+    Dictionary<string, PortLabel> labels = new Dictionary<string, PortLabel>(StringComparer.OrdinalIgnoreCase);   // device nicknames by instance ID
+    ToolStripItem nameItem;
+    PortNamesForm namesForm;   // the open Device nicknames window, refreshed as devices change
+    bool nameDialogOpen, namesWindowOpen;   // the tray menu and popups stay clickable while a dialog is up
     List<ToastForm> toasts = new List<ToastForm>();
     const int MaxToasts = 4;
     const int MaxCardLines = 6;   // device lines on the activity card before "+N more"
@@ -793,6 +1250,7 @@ class MainForm : Form
         list.ForeColor = Theme.Fg;
         list.Font = listFont;
         list.OwnerDraw = true;
+        list.ShowItemToolTips = true;
         // A 1x26 image list is the classic trick for taller rows.
         ImageList rowHeight = new ImageList();
         rowHeight.ImageSize = new Size(1, 26);
@@ -826,8 +1284,25 @@ class MainForm : Form
         menu.Items.Add("Copy instance ID(s)", null, delegate { CopyRows(true); });
         menu.Items.Add(new ToolStripSeparator());
         muteItem = menu.Items.Add("Mute notifications for this device", null, delegate { MuteSelected(); });
+        nameItem = menu.Items.Add("Nickname this device...", null, delegate
+        {
+            RowInfo ri = SelectedDeviceRow();
+            if (ri != null) NameDevice(ri.Id, ri.Name);
+        });
         menu.Opening += delegate
         {
+            RowInfo nr = SelectedDeviceRow();
+            nameItem.Enabled = nr != null;
+            if (nr == null) nameItem.Text = "Nickname this device...";
+            else
+            {
+                Dev nd = new Dev();
+                nd.Id = nr.Id;
+                nd.Name = nr.Name;
+                string cur = LabelOf(nr.Id), port = PortOf(nd);
+                if (cur != null) nameItem.Text = "Edit nickname" + (port != null ? " for " + port : "") + " (" + cur + ")...";
+                else nameItem.Text = port != null ? "Nickname " + port + "..." : "Nickname this device...";
+            }
             List<string> vps = SelectedVidPids();
             muteItem.Enabled = vps.Count > 0;
             muteItem.Text = vps.Count == 1 ? "Mute notifications for " + vps[0] : "Mute notifications for this device";
@@ -1027,6 +1502,11 @@ class MainForm : Form
             colItems[ci].CheckedChanged += delegate { OnColumnToggled(idx); };
         }
         settingsMenu.Items.Add(colMenuItem);
+        ToolStripMenuItem miNames = new ToolStripMenuItem("Device nicknames...");
+        miNames.BackColor = Theme.Panel;
+        miNames.ForeColor = Theme.Fg;
+        miNames.Click += delegate { ShowPortNames(); };
+        settingsMenu.Items.Add(miNames);
         settingsMenu.Items.Add(new ToolStripSeparator());
 
         ToolStripMenuItem miCopyAll = new ToolStripMenuItem("Copy all rows");
@@ -1118,6 +1598,7 @@ class MainForm : Form
         trayMenu.ForeColor = Theme.Fg;
         trayMenu.ShowImageMargin = false;
         trayMenu.Items.Add("Show UsbWatch", null, delegate { BringToView(); });
+        trayMenu.Items.Add("Device nicknames...", null, delegate { ShowPortNames(); });
         trayMenu.Items.Add(new ToolStripSeparator());
         trayMenu.Items.Add("Exit", null, delegate { ExitApp(); });
         foreach (ToolStripItem ti in trayMenu.Items) { ti.BackColor = Theme.Panel; ti.ForeColor = Theme.Fg; }
@@ -1260,6 +1741,21 @@ class MainForm : Form
                     if (string.Equals(CornerKeys[i], pv, StringComparison.OrdinalIgnoreCase)) popupCorner = i;
             }
             if (vals.TryGetValue("PopupScreen", out pv)) popupOnMouseScreen = string.Equals(pv, "Mouse", StringComparison.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, string> kv in vals)
+            {
+                if (!kv.Key.StartsWith("Nickname.", StringComparison.OrdinalIgnoreCase)) continue;
+                string[] p = kv.Value.Split(new char[] { '|' }, 5);
+                if (p.Length < 5 || p[0].Trim().Length == 0 || CleanName(p[4]).Length == 0) continue;
+                PortLabel l = new PortLabel();
+                l.Id = p[0].Trim();
+                l.LastPort = p[1].Trim().Length > 0 ? p[1].Trim() : null;
+                DateTime seen;
+                if (DateTime.TryParseExact(p[2].Trim(), "yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out seen)) l.LastSeen = seen;
+                l.WinName = p[3].Trim();
+                l.Name = CleanName(p[4]);
+                labels[l.Id] = l;
+            }
             RestoreGeometry(vals);
         }
         catch { }   // unreadable or garbled file: fall back to defaults
@@ -1284,6 +1780,12 @@ class MainForm : Form
             lines.Add("PopupSeconds=" + popupSecs);
             lines.Add("PopupPosition=" + CornerKeys[popupCorner]);
             lines.Add("PopupScreen=" + (popupOnMouseScreen ? "Mouse" : "Primary"));
+            lines.Add("# Device nicknames: Nickname.N = device instance ID|last COM port|last seen|Windows name|nickname");
+            int ln = 0;
+            foreach (PortLabel l in labels.Values)
+                lines.Add("Nickname." + (ln++) + "=" + l.Id + "|" + (l.LastPort ?? "") + "|"
+                    + (l.LastSeen == DateTime.MinValue ? "" : l.LastSeen.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture))
+                    + "|" + (l.WinName ?? "").Replace("|", "/") + "|" + l.Name);
             File.WriteAllLines(iniPath, lines.ToArray());
         }
         catch { }   // read-only folder etc.: settings just won't persist
@@ -1780,6 +2282,7 @@ class MainForm : Form
         if (prev == null)
         {
             prev = cur;
+            TouchLabels(cur.Values);
             SetStatus(cur.Count, problems, null);
             return;
         }
@@ -1815,6 +2318,9 @@ class MainForm : Form
 
         TrackProblems(removed, arrived, changed);
         CheckFlapping(arrived);
+        TouchLabels(removed);
+        TouchLabels(arrived);
+        if (namesForm != null && (removed.Count > 0 || arrived.Count > 0 || changed.Count > 0)) namesForm.RefreshRows();
 
         string note = null;
         if (events.Count > 0)
@@ -1852,6 +2358,216 @@ class MainForm : Form
     {
         Match m = Regex.Match(d.Name, "\\((COM\\d+)\\)");
         return m.Success ? m.Groups[1].Value : null;
+    }
+
+    // ---- device nicknames ----
+
+    static string CleanName(string s)
+    {
+        s = (s ?? "").Replace("\r", " ").Replace("\n", " ").Replace("\t", " ").Trim();
+        return s.Length > 40 ? s.Substring(0, 40).Trim() : s;
+    }
+
+    string LabelOf(string id)
+    {
+        PortLabel l;
+        return id != null && labels.TryGetValue(id, out l) ? l.Name : null;
+    }
+
+    // What the list and popups call a device: its nickname plus the live COM number, or the
+    // Windows name when it has no nickname.
+    string ShownName(Dev d)
+    {
+        string l = LabelOf(d.Id);
+        if (l == null) return d.Name;
+        string port = PortOf(d);
+        return port != null ? l + " (" + port + ")" : l;
+    }
+
+    // Windows builds the last part of the instance ID from the device's serial number. A device
+    // without one gets an ID made up from its USB port location, which contains '&'.
+    static bool HasSerial(string id)
+    {
+        int i = id.LastIndexOf('\\');
+        return i >= 0 && id.IndexOf('&', i) < 0;
+    }
+
+    static bool IsTestDev(Dev d)
+    {
+        return d.Id.EndsWith("\\TEST", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Opens the nickname dialog for a device. Returns true if its nickname changed.
+    public bool NameDevice(string id, string winName)
+    {
+        Dev cur = null;
+        if (prev != null) prev.TryGetValue(id, out cur);
+        PortLabel old;
+        labels.TryGetValue(id, out old);
+        string port = cur != null ? PortOf(cur) : old != null ? old.LastPort : null;
+        if (cur != null) winName = cur.Name;
+        string vp = VidPid(id);
+
+        if (nameDialogOpen) return false;
+        string result;
+        nameDialogOpen = true;
+        try
+        {
+            using (NameForm f = new NameForm(port, winName ?? "", vp, old != null ? old.Name : null, HasSerial(id),
+            Regex.IsMatch(id, "&MI_\\d\\d")))
+            {
+                if (f.ShowDialog(Visible ? this : null) != DialogResult.OK) return false;
+                result = CleanName(f.Result);
+            }
+        }
+        finally { nameDialogOpen = false; }
+        if (result.Length == 0)
+        {
+            if (old == null) return false;
+            labels.Remove(id);
+        }
+        else
+        {
+            PortLabel l = old ?? new PortLabel();
+            l.Id = id;
+            l.Name = result;
+            l.WinName = winName;
+            if (port != null) l.LastPort = port;
+            if (cur != null || l.LastSeen == DateTime.MinValue) l.LastSeen = DateTime.Now;
+            labels[id] = l;
+        }
+        SaveSettings();
+        RefreshRowNames(id);
+        return true;
+    }
+
+    public void RemoveName(string id)
+    {
+        if (!labels.Remove(id)) return;
+        SaveSettings();
+        RefreshRowNames(id);
+    }
+
+    public void ClearNames()
+    {
+        List<string> ids = new List<string>(labels.Keys);
+        labels.Clear();
+        SaveSettings();
+        foreach (string id in ids) RefreshRowNames(id);
+    }
+
+    // Rows for the Device nicknames window: connected COM or nicknamed devices, then nicknamed devices that
+    // are not connected. Each group is sorted by COM number.
+    public List<NameRow> GetNameRows()
+    {
+        List<NameRow> now = new List<NameRow>(), away = new List<NameRow>();
+        HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (prev != null)
+        {
+            foreach (Dev d in prev.Values)
+            {
+                string port = PortOf(d);
+                string label = LabelOf(d.Id);
+                if (port == null && label == null) continue;   // keep the list short: COM ports and nicknamed devices
+                NameRow r = new NameRow();
+                r.Id = d.Id;
+                r.Label = label;
+                r.Port = port ?? "-";
+                r.WinName = d.Name;
+                r.Seen = "connected now";
+                r.Connected = true;
+                now.Add(r);
+                seen.Add(d.Id);
+            }
+        }
+        foreach (PortLabel l in labels.Values)
+        {
+            if (seen.Contains(l.Id)) continue;
+            NameRow r = new NameRow();
+            r.Id = l.Id;
+            r.Label = l.Name;
+            r.Port = l.LastPort ?? "-";
+            r.WinName = l.WinName ?? l.Id;
+            r.Seen = l.LastSeen == DateTime.MinValue ? "-" : l.LastSeen.ToString("yyyy-MM-dd HH:mm");
+            away.Add(r);
+        }
+        Comparison<NameRow> byPort = delegate(NameRow a, NameRow b) { return PortNum(a.Port).CompareTo(PortNum(b.Port)); };
+        now.Sort(byPort);
+        away.Sort(byPort);
+        now.AddRange(away);
+        return now;
+    }
+
+    static int PortNum(string port)
+    {
+        int n;
+        return port != null && port.StartsWith("COM") && int.TryParse(port.Substring(3), out n) ? n : int.MaxValue;
+    }
+
+    void ShowPortNames()
+    {
+        if (namesWindowOpen) return;
+        namesWindowOpen = true;
+        try
+        {
+            using (PortNamesForm f = new PortNamesForm(GetNameRows, NameDevice, RemoveName, ClearNames))
+            {
+                namesForm = f;
+                if (!Visible)
+                {
+                    f.StartPosition = FormStartPosition.CenterScreen;
+                    f.TopMost = true;   // opened from the tray or a popup with the main window hidden
+                }
+                f.ShowDialog(Visible ? this : null);
+            }
+        }
+        finally { namesWindowOpen = false; namesForm = null; }
+    }
+
+    // Keeps each nicknamed device's last COM number and last-seen time current.
+    void TouchLabels(IEnumerable<Dev> devs)
+    {
+        bool dirty = false;
+        foreach (Dev d in devs)
+        {
+            PortLabel l;
+            if (!labels.TryGetValue(d.Id, out l)) continue;
+            string port = PortOf(d);
+            if (port != null) l.LastPort = port;
+            l.WinName = d.Name;
+            l.LastSeen = DateTime.Now;
+            dirty = true;
+        }
+        if (dirty) SaveSettings();
+    }
+
+    // Relabels the list rows of one device after its nickname changed.
+    void RefreshRowNames(string id)
+    {
+        foreach (ListViewItem it in list.Items)
+        {
+            RowInfo ri = it.Tag as RowInfo;
+            if (ri == null || ri.Name == null || !string.Equals(ri.Id, id, StringComparison.OrdinalIgnoreCase)) continue;
+            Dev d = new Dev();
+            d.Id = ri.Id;
+            d.Name = ri.Name;
+            it.SubItems[3].Text = ShownName(d);
+            it.ToolTipText = LabelOf(id) != null ? ri.Name : "";
+        }
+        list.Invalidate();
+    }
+
+    // The single selected row (any device can have a nickname).
+    RowInfo SelectedDeviceRow()
+    {
+        if (list.SelectedItems.Count != 1) return null;
+        RowInfo ri = list.SelectedItems[0].Tag as RowInfo;
+        return ri != null && ri.Name != null ? ri : null;
+    }
+
+    void OnToastName(ToastForm f)
+    {
+        if (f.NameDev != null) NameDevice(f.NameDev.Id, f.NameDev.Name);
     }
 
     bool IsMuted(Dev d)
@@ -1987,7 +2703,7 @@ class MainForm : Form
             ToastForm t = new ToastForm();
             t.Head = "FLAPPING";
             t.Accent = Theme.Orange;
-            t.Title = d.Name;
+            t.Title = ShownName(d);
             t.RowId = d.Id;
             t.Stamp = DateTime.Now.ToString("HH:mm:ss");
             t.AddLine(msg, Theme.Orange);
@@ -1999,7 +2715,7 @@ class MainForm : Form
         }
         else
         {
-            tray.ShowBalloonTip(4000, "USB device flapping", d.Name + "\n" + msg + ". Check the cable, hub or power.", ToolTipIcon.Warning);
+            tray.ShowBalloonTip(4000, "USB device flapping", ShownName(d) + "\n" + msg + ". Check the cable, hub or power.", ToolTipIcon.Warning);
         }
         PlayKindSound("Problem");
     }
@@ -2226,7 +2942,7 @@ class MainForm : Form
         t.OnOpen = OpenToast;
         t.RowId = probs[0].D.Id;
         for (int i = 0; i < 3; i++)
-            t.AddLine("! " + probs[i].D.Name + "  (error " + probs[i].D.Code + ")", Theme.Orange);
+            t.AddLine("! " + ShownName(probs[i].D) + "  (error " + probs[i].D.Code + ")", Theme.Orange);
         t.AddLine("(+" + (probs.Count - 3) + " more, see the list)", Theme.Dim);
         ShowToast(t);
     }
@@ -2315,7 +3031,7 @@ class MainForm : Form
                 string mark = n.Kind == "Disconnected" ? "- " : n.Kind == "Changed" ? "~ " : "+ ";
                 string suffix = n.Kind == "Reconnected" ? "  (reconnected)"
                     : n.Kind == "Recovered" ? "  (OK after ~" + n.Secs.ToString("0.0") + " s)" : "";
-                t.AddLine(mark + n.D.Name + suffix, KindColor(n.Kind));
+                t.AddLine(mark + ShownName(n.D) + suffix, KindColor(n.Kind));
                 if (t.RowId == null) t.RowId = n.D.Id;
                 if (t.CopyText == null && n.Kind != "Disconnected") t.CopyText = PortOf(n.D);
             }
@@ -2337,7 +3053,7 @@ class MainForm : Form
         Dev d = n.D;
         t.Head = n.Kind.ToUpperInvariant();
         t.Accent = KindColor(n.Kind);
-        t.Title = d.Name;
+        t.Title = ShownName(d);
         t.RowId = d.Id;
         t.Stamp = DateTime.Now.ToString("HH:mm:ss");
         t.OnOpen = OpenToast;
@@ -2348,9 +3064,16 @@ class MainForm : Form
         List<string> bits = new List<string>();
         if (port != null) bits.Add(port);
         if (vp.Length > 0) bits.Add(vp);
+        if (LabelOf(d.Id) != null) bits.Insert(0, Regex.Replace(d.Name, "\\s*\\(COM\\d+\\)", ""));   // the Windows name, minus the port shown next to it
         if (bits.Count > 0) t.AddLine(string.Join("  \u00B7  ", bits.ToArray()), Theme.Dim);
         if (n.Extra > 0) t.AddLine("+ " + n.Extra + " interface" + (n.Extra == 1 ? "" : "s"), Theme.Dim);
         t.CopyText = port;
+        if (port != null && n.Kind != "Disconnected" && !IsTestDev(d))
+        {
+            t.NameText = LabelOf(d.Id) != null ? "edit nickname" : "nickname";
+            t.NameDev = d;
+            t.OnName = OnToastName;
+        }
 
         string errText;
         switch (n.Kind)
@@ -2403,7 +3126,7 @@ class MainForm : Form
         for (int i = 0; i < devs.Count && i < 2; i++)
         {
             if (i > 0) sb.Append("; ");
-            sb.Append(devs[i].Name);
+            sb.Append(ShownName(devs[i]));
         }
         if (devs.Count > 2) sb.Append(" (+" + (devs.Count - 2) + " more)");
         sb.AppendLine();
@@ -2529,7 +3252,7 @@ class MainForm : Form
             state = "ERROR " + d.Code + (Problems.TryGetValue(d.Code, out txt) ? ": " + txt : "");
         }
         // The leading empty string is the gutter column.
-        return new string[] { "", DateTime.Now.ToString("HH:mm:ss"), tag, d.Name, d.Class, vidpid, port, state };
+        return new string[] { "", DateTime.Now.ToString("HH:mm:ss"), tag, ShownName(d), d.Class, vidpid, port, state };
     }
 
     void AddRow(string tag, Dev d, bool log)
@@ -2539,8 +3262,10 @@ class MainForm : Form
         RowInfo info = new RowInfo();
         info.Id = d.Id;
         info.Event = tag;
+        info.Name = d.Name;
         info.Code = d.Code;
         item.Tag = info;
+        if (LabelOf(d.Id) != null) item.ToolTipText = d.Name;   // hover a named row to see its Windows name
         list.Items.Insert(0, item);
 
         if (log && cbLog.Checked)

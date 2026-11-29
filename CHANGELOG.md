@@ -7,6 +7,14 @@ version from it. Keep the format: a `## [x.y.z] - date` heading per release foll
 with the newest release first (do not add an `[Unreleased]` heading above it). The build date/time is
 appended to the version automatically at build time.
 
+## [1.4.0] - 2026-11-29
+- Device nicknames: give a device a nickname like "power supply" and it shows as "power supply (COM7)" in the list, popups and log. The COM number is always the current one
+- Nicknames follow the device itself (its Windows instance ID, usually its serial number), so they stay right when its COM number changes
+- Right-click any row and choose Nickname, or click the nickname chip on a COM device's popup
+- New Device nicknames window (gear menu or tray menu) lists connected COM devices and every nicknamed device, with last port and last seen time, updating as devices come and go; edit, remove or clear all
+- A device without a serial number is flagged when you nickname it, because Windows ties its identity to the USB port it is plugged into
+- Nicknames are labels inside UsbWatch only; they change nothing in Windows
+
 ## [1.3.0] - 2026-11-29
 - New Popup duration setting in Notification options: 3, 5, 8, 15 or 30 seconds, or type a custom time from 1 to 120 seconds (warnings and problems still stay at least 12 s and 30 s)
 - New Popup position setting: any screen corner, on the primary screen or the screen with the mouse

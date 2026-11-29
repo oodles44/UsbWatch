@@ -8,6 +8,7 @@ A small, dark-themed Windows tool that shows USB devices as they connect and dis
 - **Live event table.** Every arrival, removal and status change is a timestamped row, newest on top, color-coded: green arrived, red removed, cyan changed, orange problem.
 - **Enumeration problems explained.** Windows error codes are spelled out ("ERROR 43: reported problems (enumeration failure)") instead of left as bare numbers.
 - **COM ports at a glance.** Serial devices show their `COMn` port in its own column.
+- **Device nicknames.** Nickname a port "power supply" and it shows as **power supply (COM7)** everywhere. The nickname follows the device, not the number (see [Device nicknames](#device-nicknames)).
 - **Useful popups.** Dark, color-coded popups appear in a corner of your choice (bottom-right by default) without stealing focus, showing the device, its COM port, VID:PID and whether it enumerated OK. Click one to jump to that device's row, or use its chip to copy the COM port. Problems stay up until clicked (optional). A composite device and its interfaces count as one notification. A device that errors and then recovers reports how long it took, and one that keeps reconnecting is flagged as flapping.
 - **One box, not a pile.** Devices that change together share one popup, and a device that connects while that popup is up joins it instead of opening another. A hub that shows up alongside a device (USB-C ports often bring their root hub) folds into a "+ 1 USB hub" line. Errors get their own popup and are never held back. Popups can be skipped while the window is in front, filtered by connect / disconnect / problems, or muted per device.
 - **Runs in the tray.** Closing the window can hide it to the tray; right-click the tray icon to exit.
@@ -38,10 +39,22 @@ The toolbar has **Pause**, **List current** (shows what is plugged in right now)
 | Start with Windows (in tray) | Launch at sign-in, hidden in the tray (see below) |
 | Notification options | UsbWatch popups or Windows balloons, skip while the window is in front, problems stay until clicked, optional sound, popup duration (3 to 30 s presets, or a custom 1 to 120 s), popup position (any corner, on the primary screen or the one with the mouse), notify on connect / disconnect / problems, send test notification, clear muted devices |
 | Columns | Choose any of Time, Event, Device, Class, VID:PID, Port, Status |
+| Device nicknames... | Add, edit or remove device nicknames, or clear them all (also in the tray menu) |
 | Copy all rows | Copy the whole list to the clipboard |
 | About | Version and changelog |
 
-Select rows and press Ctrl+C, or right-click, to copy a row or its full device instance ID. Right-click also offers **Mute notifications for this device** (by VID:PID); muted devices still appear in the list, and the mute list is saved to `UsbWatch.ini`.
+Select rows and press Ctrl+C, or right-click, to copy a row or its full device instance ID. Right-click also offers **Mute notifications for this device** (by VID:PID); muted devices still appear in the list, and the mute list is saved to `UsbWatch.ini`. It also offers **Nickname this device...** (**Nickname COMn...** on a COM device).
+
+### Device nicknames
+
+A nickname is a label for your own benefit: UsbWatch shows it in place of the Windows name, and changes nothing in Windows. A nicknamed COM device shows as **nickname (COMn)** in the list, popups and log, always with its current COM number. Hover a nicknamed row to see its Windows name.
+
+- **Add one:** right-click a row and choose **Nickname this device...** (**Nickname COMn...** on a COM device), click the **nickname** chip on a COM device's popup, or use **Device nicknames...** in the gear or tray menu.
+- **It follows the device, not the number.** A nickname is stored against the Windows device instance ID, which for most devices ends in the device's USB serial number (for example `USB\VID_1209&PID_5741\2A001A000251343131383035`). If Windows gives the device a different COM number later, the nickname moves with it, and a different device that gets that COM number does not inherit it. Two identical boards can have different nicknames.
+- **Devices without a serial number** get an ID that Windows builds from the USB port they are plugged into, so their nickname only applies on that same port. UsbWatch warns you when you nickname one.
+- **Composite devices** (a device with several interfaces, such as a debug probe) show one row per interface. A nickname labels only the row you gave it to.
+- **The Device nicknames window** lists the COM devices connected now and every nicknamed device, with its last COM number and when it was last seen. Edit (double-click or F2), remove (Delete) or **Clear all nicknames** (click twice to confirm).
+- Nicknames are saved to `UsbWatch.ini` as `Nickname.N` lines. Clearing them only affects UsbWatch, not Windows' own COM port numbering.
 
 ### Starting with Windows
 
@@ -55,7 +68,7 @@ Select rows and press Ctrl+C, or right-click, to copy a row or its full device i
 
 ### Settings file
 
-`UsbWatch.ini` is a plain `Key=1` / `Key=0` text file (plus window position and size). It is safe to edit while the app is closed, and deleting it restores the defaults.
+`UsbWatch.ini` is a plain `Key=1` / `Key=0` text file (plus window position and size, popup settings, muted devices and device nicknames). It is safe to edit while the app is closed, and deleting it restores the defaults.
 
 ## How it works
 
