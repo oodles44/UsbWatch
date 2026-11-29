@@ -50,7 +50,7 @@ class NoteItem
     public int Extra;     // interface rows (&MI_xx) folded into this composite device
 }
 
-// A small borderless Dracula popup shown bottom-right instead of the Windows balloon. It never takes
+// A small borderless Dracula popup shown in a screen corner instead of the Windows balloon. It never takes
 // focus, fades in and out, pauses its timer while hovered, and a problem stays until it is clicked.
 class ToastForm : Form
 {
@@ -709,6 +709,18 @@ class MainForm : Form
     const int MaxToasts = 4;
     const int MaxCardLines = 6;   // device lines on the activity card before "+N more"
     ToastForm liveCard;           // the activity card on screen, if any: new non-error events join it
+    // Popup duration and placement (gear > Notification options). Saved as PopupSeconds, PopupPosition
+    // and PopupScreen in UsbWatch.ini.
+    static readonly int[] DurationChoices = { 3, 5, 8, 15, 30 };
+    static readonly string[] CornerKeys = { "BottomRight", "BottomLeft", "TopRight", "TopLeft" };
+    int popupSecs = 5;
+    int popupCorner = 0;              // index into CornerKeys
+    bool popupOnMouseScreen;          // false = primary screen
+    ToolStripMenuItem miDuration, miPosition, miCustomDur;
+    ToolStripDropDownMenu durSub;
+    ToolStripTextBox customBox;       // Popup duration > Custom: type seconds, Enter applies
+    const int MinPopupSecs = 1, MaxPopupSecs = 120;
+    int PopupMs { get { return popupSecs * 1000; } }
     Dictionary<string, DateTime> problemSince = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
     Dictionary<string, double> recoveredSecs = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
     Dictionary<string, List<DateTime>> arrivalTimes = new Dictionary<string, List<DateTime>>(StringComparer.OrdinalIgnoreCase);
@@ -924,6 +936,62 @@ class MainForm : Form
         cbQuiet = AddToggle(notifySub.Items, "Skip while this window is in front", true);
         cbSticky = AddToggle(notifySub.Items, "Problems stay until clicked", true);
         cbSound = AddToggle(notifySub.Items, "Play a sound", false);
+
+        string[] durLabels = new string[DurationChoices.Length];
+        for (int i = 0; i < DurationChoices.Length; i++)
+            durLabels[i] = DurationChoices[i] + " seconds" + (DurationChoices[i] == 5 ? " (default)" : "");
+        miDuration = NewSubmenu("Popup duration");
+        AddChoices((ToolStripDropDownMenu)miDuration.DropDown, durLabels,
+            delegate { return Array.IndexOf(DurationChoices, popupSecs); },
+            delegate(int i)
+            {
+                popupSecs = DurationChoices[i];
+                PreviewPopup("Popups stay " + popupSecs + " seconds", "Hover a popup to keep it open.");
+            });
+        durSub = (ToolStripDropDownMenu)miDuration.DropDown;
+        durSub.Items.Add(new ToolStripSeparator());
+        miCustomDur = new ToolStripMenuItem("Custom...");
+        miCustomDur.BackColor = Theme.Panel;
+        miCustomDur.ForeColor = Theme.Fg;
+        miCustomDur.Click += delegate { customBox.Focus(); customBox.SelectAll(); };   // KeepMenuOpen keeps it open
+        durSub.Items.Add(miCustomDur);
+        customBox = new ToolStripTextBox();
+        customBox.AutoSize = false;
+        customBox.Width = 90;
+        customBox.MaxLength = 3;
+        customBox.BackColor = Theme.Bg;
+        customBox.ForeColor = Theme.Fg;
+        customBox.BorderStyle = BorderStyle.FixedSingle;
+        customBox.ToolTipText = "Seconds, " + MinPopupSecs + " to " + MaxPopupSecs + ". Press Enter to apply.";
+        customBox.KeyDown += OnCustomDurationKey;
+        customBox.TextChanged += delegate { customBox.ForeColor = Theme.Fg; };
+        durSub.Items.Add(customBox);
+        durSub.Opening += delegate
+        {
+            bool custom = Array.IndexOf(DurationChoices, popupSecs) < 0;
+            miCustomDur.Checked = custom;
+            miCustomDur.Text = custom ? "Custom: " + popupSecs + " seconds" : "Custom...";
+            customBox.Text = popupSecs.ToString();
+            customBox.ForeColor = Theme.Fg;
+        };
+        durSub.Closing += KeepMenuOpen;
+        notifySub.Items.Add(miDuration);
+
+        miPosition = NewSubmenu("Popup position");
+        ToolStripDropDownMenu posSub = (ToolStripDropDownMenu)miPosition.DropDown;
+        AddChoices(posSub, new string[] { "Bottom right (default)", "Bottom left", "Top right", "Top left" },
+            delegate { return popupCorner; },
+            delegate(int i) { popupCorner = i; PreviewPopup("Popups appear here", "Newest nearest the corner."); });
+        posSub.Items.Add(new ToolStripSeparator());
+        AddChoices(posSub, new string[] { "Primary screen", "Screen with the mouse" },
+            delegate { return popupOnMouseScreen ? 1 : 0; },
+            delegate(int i) { popupOnMouseScreen = i == 1; PreviewPopup("Popups appear here", popupOnMouseScreen ? "On whichever screen the mouse is on." : "Always on the primary screen."); });
+        notifySub.Items.Add(miPosition);
+        notifySub.Opening += delegate
+        {
+            miDuration.Enabled = cbPopup.Checked;   // Windows balloons decide their own time and place
+            miPosition.Enabled = cbPopup.Checked;
+        };
         notifySub.Items.Add(new ToolStripSeparator());
         nConn = AddToggle(notifySub.Items, "Notify on connect", true);
         nDisc = AddToggle(notifySub.Items, "Notify on disconnect", true);
@@ -1183,6 +1251,15 @@ class MainForm : Form
                     if (vp.Length > 0) muted.Add(vp);
                 }
             }
+            int secs;
+            if (TryInt(vals, "PopupSeconds", out secs)) popupSecs = Math.Max(MinPopupSecs, Math.Min(MaxPopupSecs, secs));
+            string pv;
+            if (vals.TryGetValue("PopupPosition", out pv))
+            {
+                for (int i = 0; i < CornerKeys.Length; i++)
+                    if (string.Equals(CornerKeys[i], pv, StringComparison.OrdinalIgnoreCase)) popupCorner = i;
+            }
+            if (vals.TryGetValue("PopupScreen", out pv)) popupOnMouseScreen = string.Equals(pv, "Mouse", StringComparison.OrdinalIgnoreCase);
             RestoreGeometry(vals);
         }
         catch { }   // unreadable or garbled file: fall back to defaults
@@ -1204,6 +1281,9 @@ class MainForm : Form
             lines.Add("WindowHeight=" + b.Height);
             lines.Add("WindowMaximized=" + (wasMaximized ? "1" : "0"));
             lines.Add("MutedDevices=" + string.Join(",", new List<string>(muted).ToArray()));
+            lines.Add("PopupSeconds=" + popupSecs);
+            lines.Add("PopupPosition=" + CornerKeys[popupCorner]);
+            lines.Add("PopupScreen=" + (popupOnMouseScreen ? "Mouse" : "Primary"));
             File.WriteAllLines(iniPath, lines.ToArray());
         }
         catch { }   // read-only folder etc.: settings just won't persist
@@ -1290,6 +1370,56 @@ class MainForm : Form
         return b;
     }
 
+    ToolStripMenuItem NewSubmenu(string text)
+    {
+        ToolStripMenuItem root = new ToolStripMenuItem(text);
+        root.BackColor = Theme.Panel;
+        root.ForeColor = Theme.Fg;
+        ToolStripDropDownMenu sub = (ToolStripDropDownMenu)root.DropDown;
+        sub.Renderer = new DarkRenderer();
+        sub.BackColor = Theme.Panel;
+        sub.ForeColor = Theme.Fg;
+        sub.ShowImageMargin = false;
+        sub.ShowCheckMargin = true;
+        return root;
+    }
+
+    // A group of mutually exclusive choices in a submenu. get() gives the current index (the check mark
+    // is refreshed each time the submenu opens); picking one calls set() and saves.
+    void AddChoices(ToolStripDropDownMenu sub, string[] labels, Func<int> get, Action<int> set)
+    {
+        List<ToolStripMenuItem> opts = new List<ToolStripMenuItem>();
+        for (int i = 0; i < labels.Length; i++)
+        {
+            int idx = i;
+            ToolStripMenuItem m = new ToolStripMenuItem(labels[i]);
+            m.BackColor = Theme.Panel;
+            m.ForeColor = Theme.Fg;
+            m.Click += delegate { set(idx); SaveSettings(); };
+            sub.Items.Add(m);
+            opts.Add(m);
+        }
+        sub.Opening += delegate
+        {
+            int cur = get();
+            for (int i = 0; i < opts.Count; i++) opts[i].Checked = i == cur;
+        };
+    }
+
+    // Shows where and for how long popups will appear after changing those options.
+    void PreviewPopup(string title, string line)
+    {
+        if (!cbPopup.Checked) return;
+        ToastForm t = new ToastForm();
+        t.Head = "NOTIFICATIONS";
+        t.Accent = Theme.Purple;
+        t.Title = title;
+        t.Stamp = DateTime.Now.ToString("HH:mm:ss");
+        t.AddLine(line, Theme.Dim);
+        t.DurationMs = PopupMs;
+        ShowToast(t);   // also moves any popups already on screen
+    }
+
     ToolStripMenuItem AddToggle(ToolStripItemCollection items, string text, bool isOn)
     {
         ToolStripMenuItem m = new ToolStripMenuItem(text);
@@ -1305,6 +1435,11 @@ class MainForm : Form
     ToolStripItem ItemUnderCursor()
     {
         Point p = Cursor.Position;
+        if (durSub.Visible)
+        {
+            ToolStripItem d = durSub.GetItemAt(durSub.PointToClient(p));
+            if (d != null) return d;
+        }
         ToolStripItem it = settingsMenu.GetItemAt(settingsMenu.PointToClient(p));
         if (it == null || it == colMenuItem || it == notifyMenuItem)
         {
@@ -1320,7 +1455,26 @@ class MainForm : Form
     {
         if (e.CloseReason != ToolStripDropDownCloseReason.ItemClicked) return;
         ToolStripMenuItem m = ItemUnderCursor() as ToolStripMenuItem;
-        if (m != null && m.CheckOnClick) e.Cancel = true;
+        if (m != null && (m.CheckOnClick || m == miCustomDur)) e.Cancel = true;
+    }
+
+    // Popup duration > Custom: Enter applies a value in range and closes the menu; anything else
+    // turns the text red and keeps the menu open so it can be fixed.
+    void OnCustomDurationKey(object sender, KeyEventArgs e)
+    {
+        if (e.KeyCode != Keys.Enter) return;
+        e.SuppressKeyPress = true;
+        int secs;
+        if (!int.TryParse(customBox.Text.Trim(), out secs) || secs < MinPopupSecs || secs > MaxPopupSecs)
+        {
+            customBox.ForeColor = Theme.Red;
+            customBox.SelectAll();
+            return;
+        }
+        popupSecs = secs;
+        SaveSettings();
+        settingsMenu.Close(ToolStripDropDownCloseReason.CloseCalled);
+        PreviewPopup("Popups stay " + popupSecs + " seconds", "Hover a popup to keep it open.");
     }
 
     // ---- columns ----
@@ -1732,7 +1886,7 @@ class MainForm : Form
         t.Stamp = DateTime.Now.ToString("HH:mm:ss");
         t.AddLine("No more notifications for this device.", Theme.Dim);
         t.AddLine("Undo: gear > Notification options.", Theme.Dim);
-        t.DurationMs = 5000;
+        t.DurationMs = PopupMs;
         ShowToast(t);
     }
 
@@ -1839,7 +1993,7 @@ class MainForm : Form
             t.AddLine(msg, Theme.Orange);
             t.AddLine("Check the cable, hub or power.", Theme.Dim);
             t.CopyText = PortOf(d);
-            t.DurationMs = 12000;
+            t.DurationMs = Math.Max(12000, PopupMs);   // a warning gets at least 12 s
             t.OnOpen = OpenToast;
             ShowToast(t);
         }
@@ -2068,7 +2222,7 @@ class MainForm : Form
         t.Title = probs.Count + " devices with problems";
         t.Stamp = DateTime.Now.ToString("HH:mm:ss");
         t.Sticky = cbSticky.Checked;
-        if (!t.Sticky) t.DurationMs = 30000;
+        if (!t.Sticky) t.DurationMs = Math.Max(30000, PopupMs);
         t.OnOpen = OpenToast;
         t.RowId = probs[0].D.Id;
         for (int i = 0; i < 3; i++)
@@ -2152,6 +2306,7 @@ class MainForm : Form
             t.Title = string.Join(", ", parts.ToArray());
             t.Stamp = DateTime.Now.ToString("HH:mm:ss");
             t.OnOpen = OpenToast;
+            t.DurationMs = PopupMs;
 
             int show = devs.Count <= MaxCardLines ? devs.Count : MaxCardLines - 1;
             for (int i = devs.Count - 1; i >= devs.Count - show; i--)
@@ -2186,6 +2341,7 @@ class MainForm : Form
         t.RowId = d.Id;
         t.Stamp = DateTime.Now.ToString("HH:mm:ss");
         t.OnOpen = OpenToast;
+        t.DurationMs = PopupMs;
 
         string port = PortOf(d);
         string vp = VidPid(d.Id);
@@ -2202,12 +2358,10 @@ class MainForm : Form
             case "Connected":
             case "Reconnected":
                 t.AddLine("enumerated OK", Theme.Green);
-                t.DurationMs = 5000;
                 break;
             case "Disconnected":
                 t.AddLine("disconnected", Theme.Red);
                 t.CopyText = null;
-                t.DurationMs = 4000;
                 break;
             case "Recovered":
                 t.AddLine("OK after ~" + n.Secs.ToString("0.0") + " s", Theme.Green);
@@ -2216,7 +2370,7 @@ class MainForm : Form
                 t.AddLine("ERROR " + d.Code, Theme.Orange);
                 if (Problems.TryGetValue(d.Code, out errText)) t.AddLine(errText, Theme.Orange);
                 t.Sticky = cbSticky.Checked;
-                if (!t.Sticky) t.DurationMs = 30000;
+                if (!t.Sticky) t.DurationMs = Math.Max(30000, PopupMs);
                 t.DevId = d.Id;
                 break;
             default:
@@ -2274,7 +2428,7 @@ class MainForm : Form
         catch { }
     }
 
-    // ---- popup stack (bottom-right of the primary screen, newest nearest the corner) ----
+    // ---- popup stack (a corner of the primary screen or the mouse's screen, newest nearest the corner) ----
 
     void ShowToast(ToastForm t)
     {
@@ -2306,14 +2460,25 @@ class MainForm : Form
 
     void Restack()
     {
-        Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-        int y = wa.Bottom - 12;
-        for (int i = toasts.Count - 1; i >= 0; i--)
+        Screen sc = popupOnMouseScreen ? Screen.FromPoint(Cursor.Position) : Screen.PrimaryScreen;
+        Rectangle wa = sc.WorkingArea;
+        bool top = popupCorner >= 2, left = popupCorner == 1 || popupCorner == 3;
+        int y = top ? wa.Top + 12 : wa.Bottom - 12;
+        for (int i = toasts.Count - 1; i >= 0; i--)   // newest nearest the corner
         {
             ToastForm t = toasts[i];
-            y -= t.Height;
-            t.Location = new Point(wa.Right - t.Width - 12, y);
-            y -= 8;
+            int x = left ? wa.Left + 12 : wa.Right - t.Width - 12;
+            if (top)
+            {
+                t.Location = new Point(x, y);
+                y += t.Height + 8;
+            }
+            else
+            {
+                y -= t.Height;
+                t.Location = new Point(x, y);
+                y -= 8;
+            }
         }
     }
 

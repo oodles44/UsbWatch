@@ -7,6 +7,11 @@ version from it. Keep the format: a `## [x.y.z] - date` heading per release foll
 with the newest release first (do not add an `[Unreleased]` heading above it). The build date/time is
 appended to the version automatically at build time.
 
+## [1.3.0] - 2026-11-29
+- New Popup duration setting in Notification options: 3, 5, 8, 15 or 30 seconds, or type a custom time from 1 to 120 seconds (warnings and problems still stay at least 12 s and 30 s)
+- New Popup position setting: any screen corner, on the primary screen or the screen with the mouse
+- Choosing either shows a preview popup; popups already on screen move to the new spot
+
 ## [1.2.0] - 2026-11-28
 - New UsbWatch popups replace the Windows balloons: dark, color-coded, stacked bottom-right, never steal focus
 - Each popup shows the device, its COM port and VID:PID, and whether it enumerated OK; click one to jump to its row, or click the chip to copy the COM port

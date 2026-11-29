@@ -8,7 +8,7 @@ A small, dark-themed Windows tool that shows USB devices as they connect and dis
 - **Live event table.** Every arrival, removal and status change is a timestamped row, newest on top, color-coded: green arrived, red removed, cyan changed, orange problem.
 - **Enumeration problems explained.** Windows error codes are spelled out ("ERROR 43: reported problems (enumeration failure)") instead of left as bare numbers.
 - **COM ports at a glance.** Serial devices show their `COMn` port in its own column.
-- **Useful popups.** Dark, color-coded popups appear bottom-right without stealing focus, showing the device, its COM port, VID:PID and whether it enumerated OK. Click one to jump to that device's row, or use its chip to copy the COM port. Problems stay up until clicked (optional). A composite device and its interfaces count as one notification. A device that errors and then recovers reports how long it took, and one that keeps reconnecting is flagged as flapping.
+- **Useful popups.** Dark, color-coded popups appear in a corner of your choice (bottom-right by default) without stealing focus, showing the device, its COM port, VID:PID and whether it enumerated OK. Click one to jump to that device's row, or use its chip to copy the COM port. Problems stay up until clicked (optional). A composite device and its interfaces count as one notification. A device that errors and then recovers reports how long it took, and one that keeps reconnecting is flagged as flapping.
 - **One box, not a pile.** Devices that change together share one popup, and a device that connects while that popup is up joins it instead of opening another. A hub that shows up alongside a device (USB-C ports often bring their root hub) folds into a "+ 1 USB hub" line. Errors get their own popup and are never held back. Popups can be skipped while the window is in front, filtered by connect / disconnect / problems, or muted per device.
 - **Runs in the tray.** Closing the window can hide it to the tray; right-click the tray icon to exit.
 - **Remembers your setup.** Toggles, visible columns and window size/position are saved to `UsbWatch.ini` next to the exe.
@@ -36,7 +36,7 @@ The toolbar has **Pause**, **List current** (shows what is plugged in right now)
 | Always on top | Keep the window above others |
 | Close to tray | X hides to the tray instead of exiting |
 | Start with Windows (in tray) | Launch at sign-in, hidden in the tray (see below) |
-| Notification options | UsbWatch popups or Windows balloons, skip while the window is in front, problems stay until clicked, optional sound, notify on connect / disconnect / problems, send test notification, clear muted devices |
+| Notification options | UsbWatch popups or Windows balloons, skip while the window is in front, problems stay until clicked, optional sound, popup duration (3 to 30 s presets, or a custom 1 to 120 s), popup position (any corner, on the primary screen or the one with the mouse), notify on connect / disconnect / problems, send test notification, clear muted devices |
 | Columns | Choose any of Time, Event, Device, Class, VID:PID, Port, Status |
 | Copy all rows | Copy the whole list to the clipboard |
 | About | Version and changelog |
