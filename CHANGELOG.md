@@ -7,6 +7,15 @@ version from it. Keep the format: a `## [x.y.z] - date` heading per release foll
 with the newest release first (do not add an `[Unreleased]` heading above it). The build date/time is
 appended to the version automatically at build time.
 
+## [1.6.0] - 2026-11-30
+- Themes: gear > Theme... opens a gallery of preview cards for Dracula (default), Catppuccin (Mocha, Macchiato, Frappé, Latte), Nord, Gruvbox (Dark, Light), Tokyo Night (Night, Storm), One Dark, Rosé Pine (main, Moon, Dawn) and Solarized (Dark, Light). Clicking one switches the whole app right away: title bar, menus, dialogs and popups, including light themes
+- Match Windows: pick one theme for dark mode and one for light mode, and UsbWatch switches when Windows' app mode changes. While the picker is open it previews the theme you are picking, even for the mode Windows is not in
+- Open a COM port in your serial terminal: a terminal chip on a COM device's popup, or right-click a row and choose Open COMn in serial terminal
+- New Serial terminal setting (gear menu): presets for PuTTY, PuTTY plink in Windows Terminal and Tera Term (found automatically when installed), or any command with {port}, {num} and {baud}; plus the baud rate. The first open asks for it
+- A COM device now gets a popup of its own instead of sharing a box with other devices, so its copy, terminal and nickname chips always have room (on a row of their own). If it disconnects or reconnects while the popup is up, that popup updates
+- New Text size setting (gear menu): 100% to 175% for popups and the device list
+- Quiet update check: once at startup and once a day UsbWatch asks GitHub for the latest release. A newer one only puts a dot on the gear and an "Update available" item at the top of its menu. Turn it off with gear > Check for updates
+
 ## [1.5.0] - 2026-11-30
 - New Clean up COM ports window (gear menu or tray menu): frees the COM numbers Windows keeps reserved for unplugged serial devices, so new devices get low numbers again
 - Lists each unplugged COM device with its port, Windows name, nickname, when Windows last saw it and its type, plus any COM numbers still reserved with no device behind them

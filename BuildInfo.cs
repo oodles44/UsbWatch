@@ -1,8 +1,8 @@
-[assembly: System.Reflection.AssemblyVersion("1.5.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.5.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.5.0+2026.11.30-1051")]
+[assembly: System.Reflection.AssemblyVersion("1.6.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.6.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.6.0+2026.11.30-1120")]
 [assembly: System.Reflection.AssemblyTitle("UsbWatch")]
 [assembly: System.Reflection.AssemblyProduct("UsbWatch")]
 [assembly: System.Reflection.AssemblyDescription("Live USB device connect/disconnect monitor")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 Dakota McGilton")]
-static class BuildInfo { public const string Version = "1.5.0"; public const string Stamp = "2026.11.30-1051"; }
+static class BuildInfo { public const string Version = "1.6.0"; public const string Stamp = "2026.11.30-1120"; }

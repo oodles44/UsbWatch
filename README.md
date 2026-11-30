@@ -9,9 +9,12 @@ A small, dark-themed Windows tool that shows USB devices as they connect and dis
 - **Enumeration problems explained.** Windows error codes are spelled out ("ERROR 43: reported problems (enumeration failure)") instead of left as bare numbers.
 - **COM ports at a glance.** Serial devices show their `COMn` port in its own column.
 - **Device nicknames.** Nickname a port "power supply" and it shows as **power supply (COM7)** everywhere. The nickname follows the device, not the number (see [Device nicknames](#device-nicknames)).
-- **Useful popups.** Dark, color-coded popups appear in a corner of your choice (bottom-right by default) without stealing focus, showing the device, its COM port, VID:PID and whether it enumerated OK. Click one to jump to that device's row, or use its chip to copy the COM port. Problems stay up until clicked (optional). A composite device and its interfaces count as one notification. A device that errors and then recovers reports how long it took, and one that keeps reconnecting is flagged as flapping.
+- **Useful popups.** Dark, color-coded popups appear in a corner of your choice (bottom-right by default) without stealing focus, showing the device, its COM port, VID:PID and whether it enumerated OK. Click one to jump to that device's row, or use its chip to copy the COM port. Each COM device gets a popup of its own; other devices that change together share one. Problems stay up until clicked (optional). A composite device and its interfaces count as one notification. A device that errors and then recovers reports how long it took, and one that keeps reconnecting is flagged as flapping.
 - **One box, not a pile.** Devices that change together share one popup, and a device that connects while that popup is up joins it instead of opening another. A hub that shows up alongside a device (USB-C ports often bring their root hub) folds into a "+ 1 USB hub" line. Errors get their own popup and are never held back. Popups can be skipped while the window is in front, filtered by connect / disconnect / problems, or muted per device.
 - **COM number cleanup.** Free the COM numbers Windows keeps for unplugged serial devices, so new boards get low numbers again (see [Cleaning up COM ports](#cleaning-up-com-ports)).
+- **Open a port in your terminal.** A **terminal** chip on COM popups (and a right-click item) opens the port in PuTTY, Tera Term or any command you set.
+- **Themes.** Dracula by default, plus Catppuccin, Nord, Gruvbox, Tokyo Night, One Dark, Rosé Pine and Solarized, dark and light variants, picked from preview cards and switched live. Optionally follows Windows' light / dark mode.
+- **Adjustable text size.** Make popups and the device list larger, up to 175%.
 - **Runs in the tray.** Closing the window can hide it to the tray; right-click the tray icon to exit.
 - **Remembers your setup.** Toggles, visible columns and window size/position are saved to `UsbWatch.ini` next to the exe.
 
@@ -38,14 +41,18 @@ The toolbar has **Pause**, **List current** (shows what is plugged in right now)
 | Always on top | Keep the window above others |
 | Close to tray | X hides to the tray instead of exiting |
 | Start with Windows (in tray) | Launch at sign-in, hidden in the tray (see below) |
+| Check for updates | Ask GitHub for the latest release at startup and once a day; a newer one only marks the gear (see below) |
 | Notification options | UsbWatch popups or Windows balloons, skip while the window is in front, problems stay until clicked, optional sound, popup duration (3 to 30 s presets, or a custom 1 to 120 s), popup position (any corner, on the primary screen or the one with the mouse), notify on connect / disconnect / problems, send test notification, clear muted devices |
 | Columns | Choose any of Time, Event, Device, Class, VID:PID, Port, Status |
+| Theme... | Pick a color theme from previews, or one for Windows dark mode and one for light mode (see [Themes](#themes)) |
+| Text size | 100% (default) to 175%, for popups and the device list |
 | Device nicknames... | Add, edit or remove device nicknames, or clear them all (also in the tray menu) |
 | Clean up COM ports... | Remove unplugged COM devices from Windows to free their COM numbers (also in the tray menu) |
+| Serial terminal... | The command and baud rate used to open a COM port in your terminal |
 | Copy all rows | Copy the whole list to the clipboard |
 | About | Version and changelog |
 
-Select rows and press Ctrl+C, or right-click, to copy a row or its full device instance ID. Right-click also offers **Mute notifications for this device** (by VID:PID); muted devices still appear in the list, and the mute list is saved to `UsbWatch.ini`. It also offers **Nickname this device...** (**Nickname COMn...** on a COM device).
+Select rows and press Ctrl+C, or right-click, to copy a row or its full device instance ID. Right-click also offers **Mute notifications for this device** (by VID:PID); muted devices still appear in the list, and the mute list is saved to `UsbWatch.ini`. It also offers **Nickname this device...** (**Nickname COMn...** on a COM device) and, for a connected COM device, **Open COMn in serial terminal**.
 
 ### Device nicknames
 
@@ -68,6 +75,39 @@ Windows gives a serial device a COM number the first time it sees it, and keeps 
 - **What removal does:** the same as **Uninstall device** in Device Manager (with hidden devices shown). Afterwards, any COM number the device held that no other device claims is released in the Windows COM port database. A device that was plugged back in since the scan is skipped.
 - **What it does not do:** drivers stay installed, and only USB serial devices (including FTDI) can be removed. Bluetooth and other COM ports are listed but left alone. A removed device that comes back is set up again as normal: it gets the lowest free COM number, and its nickname still applies because nicknames follow the device ID, not the number.
 
+### Serial terminal
+
+Click the **terminal** chip on a COM device's popup, or right-click its row and choose **Open COMn in serial terminal**, to open that port in your terminal program. The first time, UsbWatch asks which program to use (also under gear > **Serial terminal...**):
+
+- **Presets:** PuTTY, PuTTY's plink inside Windows Terminal, and Tera Term. Installed copies are found in their usual folders and filled in with their full path.
+- **Custom:** any command. `{port}` becomes `COM7`, `{num}` becomes `7` and `{baud}` the baud rate you choose (115200 by default). For example `putty.exe -serial {port} -sercfg {baud},8,n,1,N`.
+- If the program cannot be started, the setting opens again with the error.
+
+Only one program can have a COM port open at a time, so close the terminal before flashing or connecting other software to that port.
+
+### Themes
+
+gear > **Theme...** shows a preview card for each theme. Click one and every window, menu and popup switches right away; the choice is saved.
+
+Choose **Match Windows** to pick two themes, one for dark mode and one for light mode (Dracula and Catppuccin Latte to start with). UsbWatch then follows Windows' app mode (Settings > Personalization > Colors) and switches as soon as it changes. The palettes come from these open-source projects (all MIT licensed); thanks to their authors:
+
+| Theme | Project |
+| --- | --- |
+| Dracula (default) | [draculatheme.com](https://draculatheme.com) |
+| Catppuccin Mocha, Macchiato, Frappé, Latte (light) | [catppuccin.com](https://catppuccin.com) |
+| Nord | [nordtheme.com](https://www.nordtheme.com) |
+| Gruvbox Dark, Light | [github.com/morhetz/gruvbox](https://github.com/morhetz/gruvbox) |
+| Tokyo Night, Storm | [github.com/enkia/tokyo-night-vscode-theme](https://github.com/enkia/tokyo-night-vscode-theme) |
+| One Dark | [Atom (One Dark)](https://github.com/atom/atom) |
+| Rosé Pine, Moon, Dawn (light) | [rosepinetheme.com](https://rosepinetheme.com) |
+| Solarized Dark, Light | [ethanschoonover.com/solarized](https://ethanschoonover.com/solarized/) |
+
+UsbWatch maps each palette onto its own color roles (background, panels, text, and green / red / cyan / orange for arrived / removed / changed / problem), so some colors are UsbWatch's choice rather than the theme's.
+
+### Update check
+
+With **Check for updates** on (the default), UsbWatch makes one request to GitHub's public releases API for this repository 15 seconds after it starts and once a day after that. It sends nothing about you or your devices. If a newer release exists, a small green dot appears on the gear and the first menu item becomes **Update available: vX.Y.Z**, which opens the release page. Nothing pops up and nothing is downloaded.
+
 ### Starting with Windows
 
 **Start with Windows (in tray)** adds a per-user entry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) that runs `UsbWatch.exe --tray` when you sign in. No admin rights are needed, and it also appears under Windows Settings > Apps > Startup, where you can switch it off too. The checkmark always reflects the real registry state, so it is not stored in `UsbWatch.ini`.
@@ -80,7 +120,7 @@ Windows gives a serial device a COM number the first time it sees it, and keeps 
 
 ### Settings file
 
-`UsbWatch.ini` is a plain `Key=1` / `Key=0` text file (plus window position and size, popup settings, muted devices and device nicknames). It is safe to edit while the app is closed, and deleting it restores the defaults.
+`UsbWatch.ini` is a plain `Key=1` / `Key=0` text file (plus window position and size, popup settings, theme, terminal command, muted devices and device nicknames). It is safe to edit while the app is closed, and deleting it restores the defaults.
 
 ## How it works
 

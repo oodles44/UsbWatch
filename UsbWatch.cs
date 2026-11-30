@@ -12,22 +12,209 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
+// One color theme. Each fills the same slots, taken from the theme's published palette.
+class ThemeDef
+{
+    public string Key, Name, Credit;
+    public bool Light;
+    public string[] Hex;   // Bg, Panel, Line, Comment, Dim, Fg, Cyan, Green, Orange, Pink, Purple, Red, PurpleHi (null = derived)
+
+    public ThemeDef(string key, string name, string credit, bool light, params string[] hex)
+    {
+        Key = key; Name = name; Credit = credit; Light = light; Hex = hex;
+    }
+}
+
+// The current colors. Every window reads these, so switching themes (gear > Theme) means swapping the
+// values and remapping colors already set on open controls (see Remap).
 static class Theme
 {
-    // Dracula palette
-    public static readonly Color Bg       = ColorTranslator.FromHtml("#282a36");
-    public static readonly Color Panel    = ColorTranslator.FromHtml("#21222c");
-    public static readonly Color Line     = ColorTranslator.FromHtml("#44475a");
-    public static readonly Color Comment  = ColorTranslator.FromHtml("#6272a4");
-    public static readonly Color Dim      = ColorTranslator.FromHtml("#8f9bc7");
-    public static readonly Color Fg       = ColorTranslator.FromHtml("#f8f8f2");
-    public static readonly Color Cyan     = ColorTranslator.FromHtml("#8be9fd");
-    public static readonly Color Green    = ColorTranslator.FromHtml("#50fa7b");
-    public static readonly Color Orange   = ColorTranslator.FromHtml("#ffb86c");
-    public static readonly Color Pink     = ColorTranslator.FromHtml("#ff79c6");
-    public static readonly Color Purple   = ColorTranslator.FromHtml("#bd93f9");
-    public static readonly Color Red      = ColorTranslator.FromHtml("#ff5555");
-    public static readonly Color PurpleHi = ColorTranslator.FromHtml("#d3b8fb");
+    // Slot roles: Bg window, Panel bars and menus, Line selection and buttons, Comment muted text and
+    // hover, Dim secondary text, Fg text, Cyan changed, Green arrived, Orange problems, Pink port column
+    // and links, Purple accent, Red removed, PurpleHi accent hover.
+    public static Color Bg, Panel, Line, Comment, Dim, Fg, Cyan, Green, Orange, Pink, Purple, Red, PurpleHi;
+    public static bool Light;
+    public static ThemeDef Current;   // the theme in use now
+
+    // gear > Theme...: Mode "Fixed" uses Fixed; "System" follows Windows' app mode with DarkPick or LightPick.
+    public static string Mode = "Fixed";
+    public static ThemeDef Fixed, DarkPick, LightPick;
+
+    // Palettes from each project's published colors (all MIT licensed). See README > Themes.
+    public static readonly ThemeDef[] All = {
+        new ThemeDef("dracula", "Dracula", "draculatheme.com", false,
+            "#282a36", "#21222c", "#44475a", "#6272a4", "#8f9bc7", "#f8f8f2", "#8be9fd", "#50fa7b", "#ffb86c", "#ff79c6", "#bd93f9", "#ff5555", "#d3b8fb"),
+        new ThemeDef("catppuccin-mocha", "Catppuccin Mocha", "catppuccin.com", false,
+            "#1e1e2e", "#181825", "#45475a", "#6c7086", "#a6adc8", "#cdd6f4", "#89dceb", "#a6e3a1", "#fab387", "#f5c2e7", "#cba6f7", "#f38ba8", "#b4befe"),
+        new ThemeDef("catppuccin-macchiato", "Catppuccin Macchiato", "catppuccin.com", false,
+            "#24273a", "#1e2030", "#494d64", "#6e738d", "#a5adcb", "#cad3f5", "#91d7e3", "#a6da95", "#f5a97f", "#f5bde6", "#c6a0f6", "#ed8796", "#b7bdf8"),
+        new ThemeDef("catppuccin-frappe", "Catppuccin Frappé", "catppuccin.com", false,
+            "#303446", "#292c3c", "#51576d", "#737994", "#a5adce", "#c6d0f5", "#99d1db", "#a6d189", "#ef9f76", "#f4b8e4", "#ca9ee6", "#e78284", "#babbf1"),
+        new ThemeDef("catppuccin-latte", "Catppuccin Latte (light)", "catppuccin.com", true,
+            "#eff1f5", "#e6e9ef", "#ccd0da", "#9ca0b0", "#6c6f85", "#4c4f69", "#04a5e5", "#40a02b", "#fe640b", "#ea76cb", "#8839ef", "#d20f39", "#7287fd"),
+        new ThemeDef("nord", "Nord", "nordtheme.com", false,
+            "#2e3440", "#3b4252", "#434c5e", "#616e88", "#d8dee9", "#eceff4", "#88c0d0", "#a3be8c", "#d08770", "#b48ead", "#81a1c1", "#bf616a", null),
+        new ThemeDef("gruvbox-dark", "Gruvbox Dark", "github.com/morhetz/gruvbox", false,
+            "#282828", "#1d2021", "#504945", "#928374", "#a89984", "#ebdbb2", "#8ec07c", "#b8bb26", "#fe8019", "#fabd2f", "#d3869b", "#fb4934", null),
+        new ThemeDef("gruvbox-light", "Gruvbox Light", "github.com/morhetz/gruvbox", true,
+            "#fbf1c7", "#f2e5bc", "#d5c4a1", "#928374", "#7c6f64", "#3c3836", "#427b58", "#79740e", "#af3a03", "#b57614", "#8f3f71", "#9d0006", null),
+        new ThemeDef("tokyo-night", "Tokyo Night", "github.com/enkia/tokyo-night-vscode-theme", false,
+            "#1a1b26", "#16161e", "#292e42", "#565f89", "#a9b1d6", "#c0caf5", "#7dcfff", "#9ece6a", "#ff9e64", "#7aa2f7", "#bb9af7", "#f7768e", null),
+        new ThemeDef("tokyo-night-storm", "Tokyo Night Storm", "github.com/enkia/tokyo-night-vscode-theme", false,
+            "#24283b", "#1f2335", "#2f3549", "#565f89", "#a9b1d6", "#c0caf5", "#7dcfff", "#9ece6a", "#ff9e64", "#7aa2f7", "#bb9af7", "#f7768e", null),
+        new ThemeDef("one-dark", "One Dark", "github.com/atom/atom (One Dark)", false,
+            "#282c34", "#21252b", "#3e4451", "#5c6370", "#828997", "#abb2bf", "#56b6c2", "#98c379", "#d19a66", "#61afef", "#c678dd", "#e06c75", null),
+        new ThemeDef("rose-pine", "Rosé Pine", "rosepinetheme.com", false,
+            "#191724", "#1f1d2e", "#403d52", "#6e6a86", "#908caa", "#e0def4", "#ebbcba", "#9ccfd8", "#f6c177", "#31748f", "#c4a7e7", "#eb6f92", null),
+        new ThemeDef("rose-pine-moon", "Rosé Pine Moon", "rosepinetheme.com", false,
+            "#232136", "#2a273f", "#44415a", "#6e6a86", "#908caa", "#e0def4", "#ea9a97", "#9ccfd8", "#f6c177", "#3e8fb0", "#c4a7e7", "#eb6f92", null),
+        new ThemeDef("rose-pine-dawn", "Rosé Pine Dawn (light)", "rosepinetheme.com", true,
+            "#faf4ed", "#f2e9e1", "#dfdad9", "#9893a5", "#797593", "#575279", "#d7827e", "#56949f", "#ea9d34", "#286983", "#907aa9", "#b4637a", null),
+        new ThemeDef("solarized-dark", "Solarized Dark", "ethanschoonover.com/solarized", false,
+            "#002b36", "#00212b", "#073642", "#586e75", "#839496", "#93a1a1", "#2aa198", "#859900", "#cb4b16", "#d33682", "#6c71c4", "#dc322f", null),
+        new ThemeDef("solarized-light", "Solarized Light", "ethanschoonover.com/solarized", true,
+            "#fdf6e3", "#eee8d5", "#ddd6c1", "#93a1a1", "#657b83", "#586e75", "#2aa198", "#859900", "#cb4b16", "#d33682", "#6c71c4", "#dc322f", null),
+    };
+
+    static Theme()
+    {
+        Fixed = DarkPick = All[0];
+        LightPick = All[IndexOf("catppuccin-latte")];
+        Use(All[0]);
+    }
+
+    // The theme the settings ask for right now.
+    public static ThemeDef Wanted()
+    {
+        if (Mode != "System") return Fixed;
+        return SystemLight() ? LightPick : DarkPick;
+    }
+
+    // Windows' "Choose your app mode" (Settings > Personalization > Colors).
+    public static bool SystemLight()
+    {
+        try
+        {
+            using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+            {
+                object v = k != null ? k.GetValue("AppsUseLightTheme") : null;
+                return v is int && (int)v != 0;
+            }
+        }
+        catch { return false; }
+    }
+
+    public static int IndexOf(string key)
+    {
+        for (int i = 0; i < All.Length; i++) if (string.Equals(All[i].Key, key, StringComparison.OrdinalIgnoreCase)) return i;
+        return -1;
+    }
+
+    static Color Blend(Color a, Color b, double t)
+    {
+        return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+    }
+
+    public static Color[] Snapshot()
+    {
+        return new Color[] { Bg, Panel, Line, Comment, Dim, Fg, Cyan, Green, Orange, Pink, Purple, Red, PurpleHi };
+    }
+
+    // A theme's 13 slot colors, in Snapshot order.
+    public static Color[] ColorsOf(ThemeDef t)
+    {
+        Color[] c = new Color[13];
+        for (int i = 0; i < 12; i++) c[i] = ColorTranslator.FromHtml(t.Hex[i]);
+        c[12] = t.Hex.Length > 12 && t.Hex[12] != null ? ColorTranslator.FromHtml(t.Hex[12])
+            : Blend(c[10], t.Light ? Color.Black : Color.White, 0.28);
+        return c;
+    }
+
+    public static void Use(ThemeDef t)
+    {
+        Color[] c = ColorsOf(t);
+        Bg = c[0]; Panel = c[1]; Line = c[2]; Comment = c[3]; Dim = c[4]; Fg = c[5]; Cyan = c[6];
+        Green = c[7]; Orange = c[8]; Pink = c[9]; Purple = c[10]; Red = c[11]; PurpleHi = c[12];
+        Light = t.Light;
+        Current = t;
+    }
+
+    // Reads the theme settings from UsbWatch.ini before any window is built, so everything starts in the right colors.
+    public static void LoadSaved(string iniPath)
+    {
+        try
+        {
+            if (!File.Exists(iniPath)) return;
+            foreach (string raw in File.ReadAllLines(iniPath))
+            {
+                string line = raw.Trim();
+                int eq = line.IndexOf('=');
+                if (eq < 0) continue;
+                string key = line.Substring(0, eq).Trim(), val = line.Substring(eq + 1).Trim();
+                int i = IndexOf(val);
+                if (key.Equals("ThemeMode", StringComparison.OrdinalIgnoreCase))
+                    Mode = val.Equals("System", StringComparison.OrdinalIgnoreCase) ? "System" : "Fixed";
+                else if (i < 0) continue;
+                else if (key.Equals("Theme", StringComparison.OrdinalIgnoreCase)) Fixed = All[i];
+                else if (key.Equals("ThemeDark", StringComparison.OrdinalIgnoreCase)) DarkPick = All[i];
+                else if (key.Equals("ThemeLight", StringComparison.OrdinalIgnoreCase)) LightPick = All[i];
+            }
+        }
+        catch { }
+        Use(Wanted());
+    }
+
+    public static string ScrollTheme { get { return Light ? "Explorer" : "DarkMode_Explorer"; } }
+
+    static Color Map(Color[] from, Color x)
+    {
+        if (x.IsEmpty) return x;
+        int a = x.ToArgb();
+        Color[] to = Snapshot();
+        for (int i = 0; i < from.Length; i++) if (from[i].ToArgb() == a) return to[i];
+        return x;
+    }
+
+    // Moves every color a control tree took from the old theme onto the matching slot of the new one.
+    public static void Remap(Color[] from, Control c)
+    {
+        c.BackColor = Map(from, c.BackColor);
+        c.ForeColor = Map(from, c.ForeColor);
+        ButtonBase bb = c as ButtonBase;
+        if (bb != null && bb.FlatStyle == FlatStyle.Flat)
+        {
+            bb.FlatAppearance.MouseOverBackColor = Map(from, bb.FlatAppearance.MouseOverBackColor);
+            bb.FlatAppearance.MouseDownBackColor = Map(from, bb.FlatAppearance.MouseDownBackColor);
+            bb.FlatAppearance.CheckedBackColor = Map(from, bb.FlatAppearance.CheckedBackColor);
+        }
+        LinkLabel ll = c as LinkLabel;
+        if (ll != null)
+        {
+            ll.LinkColor = Map(from, ll.LinkColor);
+            ll.ActiveLinkColor = Map(from, ll.ActiveLinkColor);
+            ll.VisitedLinkColor = Map(from, ll.VisitedLinkColor);
+        }
+        ToolStrip ts = c as ToolStrip;
+        if (ts != null) RemapItems(from, ts.Items);
+        if (c.ContextMenuStrip != null) Remap(from, c.ContextMenuStrip);
+        if ((c is ListView || c is RichTextBox || c is TextBoxBase) && c.IsHandleCreated) DarkUi.Scrollbars(c);
+        foreach (Control child in c.Controls) Remap(from, child);
+        c.Invalidate(true);
+    }
+
+    static void RemapItems(Color[] from, ToolStripItemCollection items)
+    {
+        foreach (ToolStripItem it in items)
+        {
+            it.BackColor = Map(from, it.BackColor);
+            it.ForeColor = Map(from, it.ForeColor);
+            ToolStripDropDownItem dd = it as ToolStripDropDownItem;
+            if (dd != null && dd.HasDropDownItems) Remap(from, dd.DropDown);
+            ToolStripControlHost host = it as ToolStripControlHost;
+            if (host != null) Remap(from, host.Control);
+        }
+    }
 }
 
 class Dev
@@ -71,19 +258,21 @@ static class DarkUi
     {
         try
         {
-            int on = 1;
-            if (DwmSetWindowAttribute(h, 20, ref on, 4) != 0) DwmSetWindowAttribute(h, 19, ref on, 4);
-            int cap = 0x002C2221;   // #21222c (Windows 11 only; ignored elsewhere)
+            int dark = Theme.Light ? 0 : 1;
+            if (DwmSetWindowAttribute(h, 20, ref dark, 4) != 0) DwmSetWindowAttribute(h, 19, ref dark, 4);
+            int cap = ColorRef(Theme.Panel);   // caption and caption text: Windows 11 only, ignored elsewhere
             DwmSetWindowAttribute(h, 35, ref cap, 4);
-            int txt = 0x00F2F8F8;   // #f8f8f2
+            int txt = ColorRef(Theme.Fg);
             DwmSetWindowAttribute(h, 36, ref txt, 4);
         }
         catch { }
     }
 
+    static int ColorRef(Color c) { return c.R | (c.G << 8) | (c.B << 16); }
+
     public static void Scrollbars(Control c)
     {
-        try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch { }
+        try { SetWindowTheme(c.Handle, Theme.ScrollTheme, null); } catch { }
     }
 
     public static Button MakeButton(string text, int width)
@@ -927,6 +1116,584 @@ class ComCleanupForm : Form
     }
 }
 
+// Opening a COM port in the user's serial terminal. The command is a template saved in UsbWatch.ini
+// (TerminalCommand), where {port} becomes COM7, {num} becomes 7 and {baud} the saved baud rate.
+static class Terminal
+{
+    public static readonly int[] Bauds = { 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600 };
+
+    static string Find(params string[] paths)
+    {
+        foreach (string p in paths)
+        {
+            try
+            {
+                string full = Environment.ExpandEnvironmentVariables(p);
+                if (File.Exists(full)) return full;
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    static string Quote(string path) { return path.IndexOf(' ') >= 0 ? "\"" + path + "\"" : path; }
+
+    public static string PuttyPath()
+    {
+        return Find(@"%ProgramFiles%\PuTTY\putty.exe", @"%ProgramFiles(x86)%\PuTTY\putty.exe", @"%LocalAppData%\Programs\PuTTY\putty.exe");
+    }
+
+    public static string TeraTermPath()
+    {
+        return Find(@"%ProgramFiles(x86)%\teraterm5\ttermpro.exe", @"%ProgramFiles%\teraterm5\ttermpro.exe",
+            @"%ProgramFiles(x86)%\teraterm\ttermpro.exe", @"%ProgramFiles%\teraterm\ttermpro.exe");
+    }
+
+    // Presets for the setup dialog: { label, command }. Found programs get their full path.
+    public static List<string[]> Presets()
+    {
+        List<string[]> l = new List<string[]>();
+        string putty = PuttyPath();
+        string tt = TeraTermPath();
+        l.Add(new string[] { "PuTTY" + (putty != null ? "" : " (not found: install it or edit the path)"),
+            (putty != null ? Quote(putty) : "putty.exe") + " -serial {port} -sercfg {baud},8,n,1,N" });
+        string plink = putty != null ? Path.Combine(Path.GetDirectoryName(putty), "plink.exe") : null;
+        l.Add(new string[] { "PuTTY plink in Windows Terminal",
+            "wt.exe " + (plink != null && File.Exists(plink) ? Quote(plink) : "plink.exe") + " -serial {port} -sercfg {baud},8,n,1,N" });
+        l.Add(new string[] { "Tera Term" + (tt != null ? "" : " (not found: install it or edit the path)"),
+            (tt != null ? Quote(tt) : "ttermpro.exe") + " /C={num} /BAUD={baud}" });
+        l.Add(new string[] { "Custom", "" });
+        return l;
+    }
+
+    public static string Expand(string template, string port, int baud)
+    {
+        int num = ComPorts.PortNum(port);
+        return template.Replace("{port}", port).Replace("{num}", num.ToString()).Replace("{baud}", baud.ToString());
+    }
+
+    // Splits "prog args" or "\"C:\path with spaces\prog.exe\" args" and starts it. Returns an error or null.
+    public static string Launch(string template, string port, int baud)
+    {
+        string cmd = Expand(template ?? "", port, baud).Trim();
+        if (cmd.Length == 0) return "No terminal command is set.";
+        string exe, args;
+        if (cmd.StartsWith("\""))
+        {
+            int end = cmd.IndexOf('"', 1);
+            if (end < 0) return "The command has an unmatched quote.";
+            exe = cmd.Substring(1, end - 1);
+            args = cmd.Substring(end + 1).Trim();
+        }
+        else
+        {
+            int sp = cmd.IndexOf(' ');
+            exe = sp < 0 ? cmd : cmd.Substring(0, sp);
+            args = sp < 0 ? "" : cmd.Substring(sp + 1).Trim();
+        }
+        try
+        {
+            System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(exe, args);
+            psi.UseShellExecute = true;
+            System.Diagnostics.Process.Start(psi);
+            return null;
+        }
+        catch (Exception ex) { return "Could not start " + exe + ": " + ex.Message; }
+    }
+}
+
+// gear > Theme...: preview cards for every theme. Use one theme, or match Windows: one theme for dark
+// mode and one for light mode. Picking a card applies it right away.
+class ThemeForm : Form
+{
+    RadioButton rbOne, rbSystem;
+    Button slotDark, slotLight, close;
+    Label head, note;
+    FlowLayoutPanel grid;
+    bool editLight;   // in Match Windows mode: whether the cards pick the light mode theme
+    Action<ThemeDef> show;   // applies a theme to the app and saves the settings
+
+    // While this window is open the app shows the theme being picked, even the light mode theme while
+    // Windows is dark. Closing it returns to the theme the settings call for.
+    public ThemeForm(Action<ThemeDef> apply)
+    {
+        show = apply;
+        Text = "Theme";
+        Font = new Font("Segoe UI", 9f);
+        BackColor = Theme.Bg;
+        ForeColor = Theme.Fg;
+        MinimizeBox = false;
+        MaximizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterParent;
+        ClientSize = new Size(724, 640);
+        MinimumSize = new Size(500, 420);
+
+        head = new Label();
+        head.Text = "Theme";
+        head.Font = new Font("Segoe UI Semibold", 12f);
+        head.ForeColor = Theme.Purple;
+        head.AutoSize = true;
+        head.Location = new Point(18, 14);
+        Controls.Add(head);
+
+        rbOne = MakeRadio("Use one theme", 46);
+        rbSystem = MakeRadio("Match Windows: one theme for dark mode, one for light mode", 72);
+
+        slotDark = DarkUi.MakeButton("", 300);
+        slotLight = DarkUi.MakeButton("", 300);
+        slotDark.Click += delegate { editLight = false; show(Selected()); Fill(true); };
+        slotLight.Click += delegate { editLight = true; show(Selected()); Fill(true); };
+        Controls.Add(slotDark);
+        Controls.Add(slotLight);
+
+        note = new Label();
+        note.ForeColor = Theme.Dim;
+        note.AutoSize = true;
+        Controls.Add(note);
+
+        grid = new FlowLayoutPanel();
+        grid.AutoScroll = true;
+        grid.BackColor = Theme.Bg;
+        grid.Padding = new Padding(6, 0, 0, 6);
+        grid.HandleCreated += delegate { DarkUi.Scrollbars(grid); };
+        Controls.Add(grid);
+
+        close = DarkUi.MakeButton("Close", 88);
+        close.DialogResult = DialogResult.Cancel;
+        Controls.Add(close);
+        CancelButton = close;
+
+        rbOne.Checked = Theme.Mode != "System";
+        rbSystem.Checked = Theme.Mode == "System";
+        editLight = Theme.SystemLight();
+        rbOne.CheckedChanged += delegate { if (rbOne.Checked) SetMode("Fixed"); };
+        rbSystem.CheckedChanged += delegate { if (rbSystem.Checked) SetMode("System"); };
+        Fill(true);
+    }
+
+    RadioButton MakeRadio(string text, int y)
+    {
+        RadioButton r = new RadioButton();
+        r.Text = text;
+        r.AutoSize = true;
+        r.FlatStyle = FlatStyle.Flat;
+        r.ForeColor = Theme.Fg;
+        r.Location = new Point(20, y);
+        r.Cursor = Cursors.Hand;
+        Controls.Add(r);
+        return r;
+    }
+
+    void SetMode(string mode)
+    {
+        Theme.Mode = mode;
+        editLight = Theme.SystemLight();
+        show(Selected());
+        Fill(true);
+    }
+
+    // Called when Windows switches between light and dark while the dialog is open.
+    public void Refill()
+    {
+        Fill(false);
+    }
+
+    ThemeDef Selected()
+    {
+        if (!rbSystem.Checked) return Theme.Fixed;
+        return editLight ? Theme.LightPick : Theme.DarkPick;
+    }
+
+    void Fill(bool rebuild)
+    {
+        bool sys = rbSystem.Checked;
+        bool winLight = Theme.SystemLight();
+        slotDark.Visible = slotLight.Visible = sys;
+        slotDark.Text = "Dark mode:  " + Theme.DarkPick.Name + (winLight ? "" : "   (now)");
+        slotLight.Text = "Light mode:  " + Theme.LightPick.Name + (winLight ? "   (now)" : "");
+        StyleSlot(slotDark, sys && !editLight);
+        StyleSlot(slotLight, sys && editLight);
+        note.Text = !sys ? "Click a theme to use it. It applies right away."
+            : editLight == winLight ? "Pick the theme for " + (editLight ? "light" : "dark") + " mode. Windows is in that mode now."
+            : "Previewing the " + (editLight ? "light" : "dark") + " mode theme. Windows is in " + (winLight ? "light" : "dark")
+                + " mode, so its theme comes back when you close this window.";
+
+        ThemeDef sel = Selected();
+        if (rebuild)
+        {
+            grid.SuspendLayout();
+            List<Control> old = new List<Control>();
+            foreach (Control c in grid.Controls) old.Add(c);
+            grid.Controls.Clear();
+            foreach (Control c in old) c.Dispose();
+            foreach (ThemeDef t in Theme.All)
+            {
+                if (sys && t.Light != editLight) continue;
+                ThemeCard card = new ThemeCard(t);
+                card.Click += delegate { Pick(card.Def); };
+                grid.Controls.Add(card);
+            }
+            grid.ResumeLayout();
+        }
+        foreach (Control c in grid.Controls)
+        {
+            ThemeCard card = c as ThemeCard;
+            if (card == null) continue;
+            card.Selected = card.Def == sel;
+            card.Invalidate();
+        }
+        grid.BackColor = Theme.Bg;
+        if (grid.IsHandleCreated) DarkUi.Scrollbars(grid);
+        LayoutAll();
+    }
+
+    void StyleSlot(Button b, bool on)
+    {
+        b.BackColor = on ? Theme.Line : Theme.Panel;
+        b.ForeColor = on ? Theme.Fg : Theme.Dim;
+        b.FlatAppearance.BorderSize = 1;
+        b.FlatAppearance.BorderColor = on ? Theme.Purple : Theme.Line;
+        b.TextAlign = ContentAlignment.MiddleLeft;
+        b.Padding = new Padding(8, 0, 0, 0);
+    }
+
+    void Pick(ThemeDef t)
+    {
+        if (!rbSystem.Checked) Theme.Fixed = t;
+        else if (editLight) Theme.LightPick = t;
+        else Theme.DarkPick = t;
+        show(t);
+        Fill(false);
+    }
+
+    void LayoutAll()
+    {
+        if (grid == null) return;
+        int w = ClientSize.Width;
+        int y = 102;
+        if (rbSystem.Checked)   // not slotDark.Visible: that reads false until the form is shown
+        {
+            int bw = (w - 40 - 10) / 2;
+            slotDark.SetBounds(20, y, bw, 30);
+            slotLight.SetBounds(30 + bw, y, bw, 30);
+            y += 40;
+        }
+        note.Location = new Point(18, y);
+        y += 26;
+        close.Location = new Point(w - 20 - close.Width, ClientSize.Height - 16 - close.Height);
+        grid.SetBounds(12, y, w - 24, close.Top - 12 - y);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        LayoutAll();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        DarkUi.TitleBar(Handle);
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        if (Owner != null) Icon = Owner.Icon;
+        Activate();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        base.OnFormClosed(e);
+        show(Theme.Wanted());   // end any preview of the mode Windows is not in
+    }
+}
+
+// A small mock-up of UsbWatch drawn in one theme's colors, with its name underneath.
+class ThemeCard : Control
+{
+    public ThemeDef Def;
+    public bool Selected;
+    bool hot;
+    Color[] c;
+
+    static readonly Font Mono = new Font("Consolas", 8.5f);
+    static readonly Font Small = new Font("Segoe UI", 8f);
+    static readonly Font NameFont = new Font("Segoe UI Semibold", 9f);
+
+    public ThemeCard(ThemeDef t)
+    {
+        Def = t;
+        c = Theme.ColorsOf(t);
+        Size = new Size(206, 150);
+        Margin = new Padding(0, 0, 8, 8);
+        Cursor = Cursors.Hand;
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint
+            | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hot = true; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hot = false; Invalidate(); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        // slots: 0 Bg, 1 Panel, 2 Line, 3 Comment, 4 Dim, 5 Fg, 6 Cyan, 7 Green, 8 Orange, 9 Pink, 10 Purple, 11 Red
+        using (SolidBrush b = new SolidBrush(Theme.Bg)) g.FillRectangle(b, ClientRectangle);
+        Rectangle r = new Rectangle(3, 3, Width - 6, Height - 6);
+        TextFormatFlags left = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix
+            | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+        TextFormatFlags right = TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+
+        using (SolidBrush b = new SolidBrush(c[0])) g.FillRectangle(b, r);
+        // title bar
+        Rectangle bar = new Rectangle(r.X, r.Y, r.Width, 22);
+        using (SolidBrush b = new SolidBrush(c[1])) g.FillRectangle(b, bar);
+        using (SolidBrush b = new SolidBrush(c[7])) g.FillEllipse(b, bar.X + 8, bar.Y + 7, 8, 8);
+        TextRenderer.DrawText(g, "UsbWatch", Small, new Rectangle(bar.X + 20, bar.Y, 80, bar.Height), c[5], left);
+        TextRenderer.DrawText(g, "4 devices", Small, new Rectangle(bar.Right - 80, bar.Y, 74, bar.Height), c[4], right);
+
+        // device rows; the second is selected
+        string[] names = { "+ Dev board", "+ Keyboard", "- Flash drive", "! Unknown USB" };
+        string[] ports = { "COM7", "", "", "err 43" };
+        int[] cols = { 7, 7, 11, 8 };
+        int y = bar.Bottom + 4;
+        for (int i = 0; i < names.Length; i++)
+        {
+            Rectangle row = new Rectangle(r.X, y, r.Width, 17);
+            if (i == 1) using (SolidBrush b = new SolidBrush(c[2])) g.FillRectangle(b, row);
+            TextRenderer.DrawText(g, names[i], Mono, new Rectangle(row.X + 8, row.Y, 120, row.Height), c[cols[i]], left);
+            if (ports[i].Length > 0)
+                TextRenderer.DrawText(g, ports[i], Mono, new Rectangle(row.Right - 66, row.Y, 58, row.Height), i == 3 ? c[8] : c[9], right);
+            y += 17;
+        }
+
+        // name strip
+        Rectangle foot = new Rectangle(r.X, r.Bottom - 30, r.Width, 30);
+        using (SolidBrush b = new SolidBrush(c[1])) g.FillRectangle(b, foot);
+        using (SolidBrush b = new SolidBrush(c[10])) g.FillRectangle(b, foot.X, foot.Y, 4, foot.Height);
+        TextRenderer.DrawText(g, Def.Name, NameFont, new Rectangle(foot.X + 12, foot.Y, foot.Width - 20, foot.Height), c[5], left);
+
+        Color edge = Selected ? Theme.Purple : hot ? Theme.Comment : Theme.Line;
+        using (Pen p = new Pen(edge, Selected ? 3f : 1f))
+        {
+            if (Selected) g.DrawRectangle(p, 1, 1, Width - 3, Height - 3);
+            else g.DrawRectangle(p, r.X, r.Y, r.Width - 1, r.Height - 1);
+        }
+        if (Selected)
+        {
+            Rectangle tick = new Rectangle(r.Right - 22, foot.Y + 7, 16, 16);
+            using (SolidBrush b = new SolidBrush(Theme.Purple)) g.FillEllipse(b, tick);
+            using (Pen p = new Pen(Theme.Bg, 2f))
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.DrawLines(p, new Point[] { new Point(tick.X + 4, tick.Y + 8), new Point(tick.X + 7, tick.Y + 11), new Point(tick.X + 12, tick.Y + 5) });
+            }
+        }
+    }
+}
+
+// gear > Serial terminal: pick a preset or type a command, and a baud rate.
+class TerminalForm : Form
+{
+    ComboBox preset, baud;
+    TextBox cmd;
+    List<string[]> presets;
+    bool filling;
+    public string Command;
+    public int Baud;
+
+    public TerminalForm(string current, int currentBaud, string openPort, string error)
+    {
+        Text = "Serial terminal";
+        Font = new Font("Segoe UI", 9f);
+        BackColor = Theme.Bg;
+        ForeColor = Theme.Fg;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterParent;
+        ClientSize = new Size(560, 10);
+
+        int y = 16;
+        if (error != null)
+        {
+            Label err = new Label();
+            err.Text = error;
+            err.ForeColor = Theme.Orange;
+            err.Location = new Point(20, y);
+            err.Size = new Size(520, 34);
+            Controls.Add(err);
+            y += 40;
+        }
+
+        Label head = new Label();
+        head.Text = "Open COM ports in your serial terminal";
+        head.Font = new Font("Segoe UI Semibold", 10.5f);
+        head.ForeColor = Theme.Purple;
+        head.AutoSize = true;
+        head.Location = new Point(18, y);
+        Controls.Add(head);
+        y += 30;
+
+        Controls.Add(MakeLabel("Program", 20, y + 4));
+        presets = Terminal.Presets();
+        preset = new ComboBox();
+        preset.DropDownStyle = ComboBoxStyle.DropDownList;
+        preset.FlatStyle = FlatStyle.Flat;
+        preset.BackColor = Theme.Line;
+        preset.ForeColor = Theme.Fg;
+        preset.Location = new Point(100, y);
+        preset.Width = 440;
+        foreach (string[] p in presets) preset.Items.Add(p[0]);
+        Controls.Add(preset);
+        y += 34;
+
+        Controls.Add(MakeLabel("Command", 20, y + 3));
+        cmd = new TextBox();
+        cmd.BorderStyle = BorderStyle.FixedSingle;
+        cmd.BackColor = Theme.Line;
+        cmd.ForeColor = Theme.Fg;
+        cmd.Location = new Point(100, y);
+        cmd.Width = 440;
+        Controls.Add(cmd);
+        y += 30;
+
+        Label hint = new Label();
+        hint.Text = "{port} becomes COM7, {num} becomes 7, {baud} the baud rate below.";
+        hint.ForeColor = Theme.Dim;
+        hint.AutoSize = true;
+        hint.Location = new Point(98, y);
+        Controls.Add(hint);
+        y += 30;
+
+        Controls.Add(MakeLabel("Baud rate", 20, y + 4));
+        baud = new ComboBox();
+        baud.DropDownStyle = ComboBoxStyle.DropDown;
+        baud.FlatStyle = FlatStyle.Flat;
+        baud.BackColor = Theme.Line;
+        baud.ForeColor = Theme.Fg;
+        baud.Location = new Point(100, y);
+        baud.Width = 120;
+        foreach (int b in Terminal.Bauds) baud.Items.Add(b.ToString());
+        baud.Text = currentBaud.ToString();
+        Controls.Add(baud);
+        y += 44;
+
+        Button ok = DarkUi.MakeButton(openPort != null ? "Save and open " + openPort : "Save", openPort != null ? 150 : 88);
+        Button cancel = DarkUi.MakeButton("Cancel", 88);
+        cancel.Location = new Point(ClientSize.Width - 20 - 88, y);
+        ok.Location = new Point(cancel.Left - 8 - ok.Width, y);
+        ok.Click += delegate { Save(); };
+        cancel.DialogResult = DialogResult.Cancel;
+        Controls.Add(ok);
+        Controls.Add(cancel);
+        AcceptButton = ok;
+        CancelButton = cancel;
+        ClientSize = new Size(560, y + 28 + 18);
+
+        preset.SelectedIndexChanged += delegate
+        {
+            if (filling || preset.SelectedIndex < 0) return;
+            string c = presets[preset.SelectedIndex][1];
+            if (c.Length > 0) cmd.Text = c;
+            else cmd.Focus();
+        };
+        cmd.TextChanged += delegate { MatchPreset(); };
+
+        filling = true;
+        cmd.Text = string.IsNullOrEmpty(current) ? presets[0][1] : current;
+        filling = false;
+        MatchPreset();
+    }
+
+    Label MakeLabel(string text, int x, int y)
+    {
+        Label l = new Label();
+        l.Text = text;
+        l.ForeColor = Theme.Dim;
+        l.AutoSize = true;
+        l.Location = new Point(x, y);
+        return l;
+    }
+
+    // Shows which preset the typed command matches, or Custom.
+    void MatchPreset()
+    {
+        int idx = presets.Count - 1;
+        for (int i = 0; i < presets.Count - 1; i++) if (presets[i][1] == cmd.Text) idx = i;
+        filling = true;
+        preset.SelectedIndex = idx;
+        filling = false;
+    }
+
+    void Save()
+    {
+        int b;
+        if (!int.TryParse(baud.Text.Trim(), out b) || b < 50 || b > 20000000)
+        {
+            baud.Focus();
+            baud.SelectAll();
+            return;
+        }
+        if (cmd.Text.Trim().Length == 0) { cmd.Focus(); return; }
+        Command = cmd.Text.Trim();
+        Baud = b;
+        DialogResult = DialogResult.OK;
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        DarkUi.TitleBar(Handle);
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        if (Owner != null) Icon = Owner.Icon;
+        Activate();
+        cmd.Focus();
+        cmd.SelectionStart = cmd.Text.Length;
+    }
+}
+
+// A quiet check for a newer release: one small request to GitHub at startup and once a day.
+// A newer version only marks the gear button and adds a menu item; nothing pops up.
+static class UpdateCheck
+{
+    public const string Repo = "oodles44/UsbWatch";
+
+    // Returns the newest release tag (like "1.6.0") or null on any failure.
+    public static string Latest()
+    {
+        try
+        {
+            System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072;   // TLS 1.2
+            using (System.Net.WebClient wc = new System.Net.WebClient())
+            {
+                wc.Headers.Add("User-Agent", "UsbWatch-update-check");
+                wc.Headers.Add("Accept", "application/vnd.github+json");
+                string json = wc.DownloadString("https://api.github.com/repos/" + Repo + "/releases/latest");
+                Match m = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"v?([0-9]+(\\.[0-9]+){1,3})\"");
+                return m.Success ? m.Groups[1].Value : null;
+            }
+        }
+        catch { return null; }
+    }
+
+    public static bool IsNewer(string latest, string current)
+    {
+        try { return latest != null && new Version(latest) > new Version(current); }
+        catch { return false; }
+    }
+
+    public static string ReleaseUrl(string tag) { return "https://github.com/" + Repo + "/releases/tag/v" + tag; }
+}
+
 // gear > Device nicknames: every nicknamed device plus the COM devices connected now, with edit,
 // remove and clear all. Talks to the main window through the callbacks it is given.
 class PortNamesForm : Form
@@ -1175,15 +1942,29 @@ class ToastForm : Form
     const int WS_EX_TOOLWINDOW = 0x00000080;
     const int CS_DROPSHADOW = 0x00020000;
     const int WM_MOUSEACTIVATE = 0x0021;
-    public const int BoxWidth = 360;
+    public const int BoxWidth = 360;   // at 100% text size
+
+    // Text size (gear > Text size): popups scale their fonts and layout by this.
+    public static float TextScale = 1f;
+    static int S(int v) { return (int)Math.Round(v * TextScale); }
+    static int BoxW { get { return S(BoxWidth); } }
+
+    public static void SetScale(float s)
+    {
+        TextScale = s;
+        HeadFont = new Font("Segoe UI", 8f * s, FontStyle.Bold);
+        TitleFont = new Font("Segoe UI", 10.5f * s, FontStyle.Bold);
+        LineFont = new Font("Consolas", 9f * s);
+        SmallFont = new Font("Segoe UI", 8f * s);
+    }
 
     [DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
-    static readonly Font HeadFont = new Font("Segoe UI", 8f, FontStyle.Bold);
-    static readonly Font TitleFont = new Font("Segoe UI", 10.5f, FontStyle.Bold);
-    static readonly Font LineFont = new Font("Consolas", 9f);
-    static readonly Font SmallFont = new Font("Segoe UI", 8f);
+    static Font HeadFont = new Font("Segoe UI", 8f, FontStyle.Bold);
+    static Font TitleFont = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+    static Font LineFont = new Font("Consolas", 9f);
+    static Font SmallFont = new Font("Segoe UI", 8f);
 
     public Color Accent = Theme.Purple;
     public string Head = "", Title = "", Stamp = "";
@@ -1193,12 +1974,16 @@ class ToastForm : Form
     public string NameText;   // "nickname" or "edit nickname": adds a chip that calls OnName (COM devices)
     public Dev NameDev;       // the device that chip names
     public Action<ToastForm> OnName;
+    public string TermPort;   // e.g. "COM7": adds a "terminal" chip that calls OnTerm
+    public Action<ToastForm> OnTerm;
     public bool Sticky;       // stays until clicked
     public int DurationMs = 6000;
     public Action<ToastForm> OnOpen;
     public List<string> Lines = new List<string>();
     public List<Color> LineColors = new List<Color>();
     public List<NoteItem> Items;   // set on the activity card: the devices it currently shows
+    public string ComId;           // set on a COM device's own popup: that device's ID
+    public NoteItem ComItem;       // and the event it shows
 
     public bool IsClosing { get { return closing || IsDisposed; } }
 
@@ -1214,6 +1999,11 @@ class ToastForm : Form
         OnName = null;
         hotName = false;
         nameRect = Rectangle.Empty;
+        TermPort = null;
+        OnTerm = null;
+        hotTerm = false;
+        termRect = Rectangle.Empty;
+        chipRow = false;
         RowId = null;
         DevId = null;
         Sticky = false;
@@ -1224,10 +2014,11 @@ class ToastForm : Form
         elapsed = 0;
     }
 
-    Rectangle closeRect, chipRect, nameRect;
+    Rectangle closeRect, chipRect, nameRect, termRect;
+    bool chipRow;   // the chips get a row of their own when they would crowd the last line
     System.Windows.Forms.Timer timer;
     int elapsed;
-    bool hover, closing, hotClose, hotChip, hotName, copied;
+    bool hover, closing, hotClose, hotChip, hotName, hotTerm, copied;
 
     public ToastForm()
     {
@@ -1254,30 +2045,37 @@ class ToastForm : Form
     // Call once all fields are set: sizes the popup and lays out the close button and copy chip.
     public void Prepare()
     {
-        int h = 50 + 17 * Lines.Count + 12;
-        ClientSize = new Size(BoxWidth, h);
-        closeRect = new Rectangle(BoxWidth - 26, 5, 20, 20);
-        int right = BoxWidth - 12;   // chips sit on the last line, right to left: copy, then name
-        if (CopyText != null)
+        int h = S(50) + S(17) * Lines.Count + S(12);
+        int cw = CopyText != null ? TextRenderer.MeasureText("copy " + CopyText, SmallFont).Width + S(14) : 0;
+        int tw = TermPort != null ? TextRenderer.MeasureText("terminal", SmallFont).Width + S(14) : 0;
+        int nw = NameText != null ? TextRenderer.MeasureText(NameText, SmallFont).Width + S(14) : 0;
+        chipRow = cw + tw + nw > S(170);
+        if (chipRow) h += S(22);
+        ClientSize = new Size(BoxW, h);
+        closeRect = new Rectangle(BoxW - S(26), S(5), S(20), S(20));
+        int right = BoxW - S(12);   // chips sit on the last line, right to left: copy, terminal, nickname
+        int top = h - S(32), ch = S(20);
+        if (cw > 0)
         {
-            Size ts = TextRenderer.MeasureText("copy " + CopyText, SmallFont);
-            int w = ts.Width + 14;
-            chipRect = new Rectangle(right - w, h - 32, w, 20);
-            right = chipRect.Left - 6;
+            chipRect = new Rectangle(right - cw, top, cw, ch);
+            right = chipRect.Left - S(6);
         }
-        if (NameText != null)
+        if (tw > 0)
         {
-            int w = TextRenderer.MeasureText(NameText, SmallFont).Width + 14;
-            nameRect = new Rectangle(right - w, h - 32, w, 20);
+            termRect = new Rectangle(right - tw, top, tw, ch);
+            right = termRect.Left - S(6);
         }
+        if (nw > 0) nameRect = new Rectangle(right - nw, top, nw, ch);
     }
 
     // Left edge of the chips, so the last text line stops short of them.
     int ChipsLeft()
     {
+        if (chipRow) return BoxW;
         if (NameText != null) return nameRect.Left;
+        if (TermPort != null) return termRect.Left;
         if (CopyText != null) return chipRect.Left;
-        return BoxWidth;
+        return BoxW;
     }
 
     protected override bool ShowWithoutActivation { get { return true; } }
@@ -1358,6 +2156,7 @@ class ToastForm : Form
         hotClose = false;
         hotChip = false;
         hotName = false;
+        hotTerm = false;
         if (!Sticky && DurationMs > 0) elapsed = Math.Min(elapsed, Math.Max(0, DurationMs - 2500));
         Invalidate();
     }
@@ -1368,11 +2167,13 @@ class ToastForm : Form
         bool c = closeRect.Contains(e.Location);
         bool k = CopyText != null && chipRect.Contains(e.Location);
         bool n = NameText != null && nameRect.Contains(e.Location);
-        if (c != hotClose || k != hotChip || n != hotName)
+        bool tm = TermPort != null && termRect.Contains(e.Location);
+        if (c != hotClose || k != hotChip || n != hotName || tm != hotTerm)
         {
             hotClose = c;
             hotChip = k;
             hotName = n;
+            hotTerm = tm;
             Invalidate();
         }
     }
@@ -1388,6 +2189,13 @@ class ToastForm : Form
             try { Clipboard.SetText(CopyText); } catch { }
             copied = true;
             Invalidate();
+            return;
+        }
+        if (TermPort != null && termRect.Contains(e.Location))
+        {
+            Action<ToastForm> term = OnTerm;
+            Dismiss();
+            if (term != null) term(this);
             return;
         }
         if (NameText != null && nameRect.Contains(e.Location))
@@ -1411,25 +2219,25 @@ class ToastForm : Form
         using (Pen p = new Pen(Theme.Line)) g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
         using (SolidBrush b = new SolidBrush(Accent)) g.FillRectangle(b, 0, 0, 5, Height);
 
-        TextRenderer.DrawText(g, Head, HeadFont, new Rectangle(16, 6, 200, 18), Accent, tf);
-        TextRenderer.DrawText(g, Stamp, SmallFont, new Rectangle(BoxWidth - 26 - 80, 6, 76, 18), Theme.Comment,
+        TextRenderer.DrawText(g, Head, HeadFont, new Rectangle(S(16), S(6), S(200), S(18)), Accent, tf);
+        TextRenderer.DrawText(g, Stamp, SmallFont, new Rectangle(BoxW - S(106), S(6), S(76), S(18)), Theme.Comment,
             TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
 
         using (Pen xp = new Pen(hotClose ? Theme.Fg : Theme.Comment, 1.5f))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            int cx = closeRect.X + 6, cy = closeRect.Y + 6;
-            g.DrawLine(xp, cx, cy, cx + 8, cy + 8);
-            g.DrawLine(xp, cx + 8, cy, cx, cy + 8);
+            int cx = closeRect.X + S(6), cy = closeRect.Y + S(6), xs = S(8);
+            g.DrawLine(xp, cx, cy, cx + xs, cy + xs);
+            g.DrawLine(xp, cx + xs, cy, cx, cy + xs);
             g.SmoothingMode = SmoothingMode.Default;
         }
 
-        TextRenderer.DrawText(g, Title, TitleFont, new Rectangle(16, 26, BoxWidth - 30, 22), Theme.Fg, tf);
+        TextRenderer.DrawText(g, Title, TitleFont, new Rectangle(S(16), S(26), BoxW - S(30), S(22)), Theme.Fg, tf);
 
         for (int i = 0; i < Lines.Count; i++)
         {
-            Rectangle lr = new Rectangle(16, 50 + 17 * i, BoxWidth - 30, 17);
-            if (i == Lines.Count - 1 && ChipsLeft() < BoxWidth) lr.Width = ChipsLeft() - lr.Left - 8;
+            Rectangle lr = new Rectangle(S(16), S(50) + S(17) * i, BoxW - S(30), S(17));
+            if (i == Lines.Count - 1 && ChipsLeft() < BoxW) lr.Width = ChipsLeft() - lr.Left - S(8);
             TextRenderer.DrawText(g, Lines[i], LineFont, lr, LineColors[i], tf);
         }
 
@@ -1438,6 +2246,14 @@ class ToastForm : Form
             Color cc = copied ? Theme.Green : (hotChip ? Theme.PurpleHi : Theme.Purple);
             using (Pen cp = new Pen(cc)) g.DrawRectangle(cp, chipRect.X, chipRect.Y, chipRect.Width - 1, chipRect.Height - 1);
             TextRenderer.DrawText(g, copied ? "copied" : "copy " + CopyText, SmallFont, chipRect, cc,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        }
+
+        if (TermPort != null)
+        {
+            Color tc = hotTerm ? Theme.PurpleHi : Theme.Purple;
+            using (Pen tp = new Pen(tc)) g.DrawRectangle(tp, termRect.X, termRect.Y, termRect.Width - 1, termRect.Height - 1);
+            TextRenderer.DrawText(g, "terminal", SmallFont, termRect, tc,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
         }
 
@@ -1652,7 +2468,7 @@ class AboutForm : Form
         rt.TabStop = false;
         rt.HandleCreated += delegate
         {
-            try { SetWindowTheme(rt.Handle, "DarkMode_Explorer", null); } catch { }
+            try { SetWindowTheme(rt.Handle, Theme.ScrollTheme, null); } catch { }
         };
         body.Controls.Add(rt);
 
@@ -1730,16 +2546,7 @@ class AboutForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        try
-        {
-            int on = 1;
-            if (DwmSetWindowAttribute(Handle, 20, ref on, 4) != 0) DwmSetWindowAttribute(Handle, 19, ref on, 4);
-            int cap = 0x002C2221;   // #21222c (Windows 11 only; ignored elsewhere)
-            DwmSetWindowAttribute(Handle, 35, ref cap, 4);
-            int txt = 0x00F2F8F8;   // #f8f8f2
-            DwmSetWindowAttribute(Handle, 36, ref txt, 4);
-        }
-        catch { }
+        DarkUi.TitleBar(Handle);
     }
 
     protected override void OnShown(EventArgs e)
@@ -1866,7 +2673,17 @@ class MainForm : Form
     Dictionary<string, PortLabel> labels = new Dictionary<string, PortLabel>(StringComparer.OrdinalIgnoreCase);   // device nicknames by instance ID
     ToolStripItem nameItem;
     PortNamesForm namesForm;   // the open Device nicknames window, refreshed as devices change
-    bool nameDialogOpen, namesWindowOpen, cleanupOpen;   // the tray menu and popups stay clickable while a dialog is up
+    bool nameDialogOpen, namesWindowOpen, cleanupOpen, termDialogOpen;
+    string termCmd;                  // serial terminal command template (gear > Serial terminal)
+    int termBaud = 115200;
+    ToolStripItem termItem;
+    ContextMenuStrip trayMenuRef;
+    ToolStripMenuItem cbUpdates, miUpdate;
+    ToolStripSeparator updateSep;
+    string updateTag;                // newer release found by the update check, or null
+    Button gearButton;
+    ToolTip gearTip;
+    System.Windows.Forms.Timer updateTimer;   // the tray menu and popups stay clickable while a dialog is up
     List<ToastForm> toasts = new List<ToastForm>();
     const int MaxToasts = 4;
     const int MaxCardLines = 6;   // device lines on the activity card before "+N more"
@@ -1877,6 +2694,8 @@ class MainForm : Form
     static readonly string[] CornerKeys = { "BottomRight", "BottomLeft", "TopRight", "TopLeft" };
     int popupSecs = 5;
     int popupCorner = 0;              // index into CornerKeys
+    static readonly int[] TextSizes = { 100, 115, 130, 150, 175 };   // gear > Text size, in percent
+    int textSize = 100;
     bool popupOnMouseScreen;          // false = primary screen
     ToolStripMenuItem miDuration, miPosition, miCustomDur;
     ToolStripDropDownMenu durSub;
@@ -1970,7 +2789,7 @@ class MainForm : Form
         list.Resize += delegate { FitColumns(); PlaceHint(); };
         list.HandleCreated += delegate
         {
-            try { SetWindowTheme(list.Handle, "DarkMode_Explorer", null); } catch { }
+            try { SetWindowTheme(list.Handle, Theme.ScrollTheme, null); } catch { }
             // LVM_SETEXTENDEDLISTVIEWSTYLE: explicitly clear LVS_EX_GRIDLINES (0x1).
             try { SendMessage(list.Handle, 0x1036, (IntPtr)0x1, IntPtr.Zero); } catch { }
         };
@@ -1994,9 +2813,18 @@ class MainForm : Form
             RowInfo ri = SelectedDeviceRow();
             if (ri != null) NameDevice(ri.Id, ri.Name);
         });
+        termItem = menu.Items.Add("Open in serial terminal", null, delegate
+        {
+            RowInfo ri = SelectedDeviceRow();
+            string lp = ri != null ? LivePort(ri.Id) : null;
+            if (lp != null) OpenTerminal(lp);
+        });
         menu.Opening += delegate
         {
             RowInfo nr = SelectedDeviceRow();
+            string live = nr != null ? LivePort(nr.Id) : null;
+            termItem.Enabled = live != null;
+            termItem.Text = live != null ? "Open " + live + " in serial terminal" : "Open in serial terminal";
             nameItem.Enabled = nr != null;
             if (nr == null) nameItem.Text = "Nickname this device...";
             else
@@ -2077,7 +2905,15 @@ class MainForm : Form
         btnGear.Text = "\u2699";
         btnGear.Cursor = Cursors.Hand;
         btnGear.TabStop = false;
-        new ToolTip().SetToolTip(btnGear, "Settings");
+        gearTip = new ToolTip();
+        gearTip.SetToolTip(btnGear, "Settings");
+        gearButton = btnGear;
+        btnGear.Paint += delegate(object s, PaintEventArgs e)
+        {
+            if (updateTag == null) return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (SolidBrush b = new SolidBrush(Theme.Green)) e.Graphics.FillEllipse(b, btnGear.Width - 15, 9, 7, 7);
+        };
         btnGear.Click += delegate
         {
             settingsMenu.Show(btnGear, new Point(btnGear.Width, btnGear.Height), ToolStripDropDownDirection.BelowLeft);
@@ -2094,6 +2930,19 @@ class MainForm : Form
         settingsMenu.ForeColor = Theme.Fg;
         settingsMenu.ShowImageMargin = false;
         settingsMenu.ShowCheckMargin = true;
+        miUpdate = new ToolStripMenuItem("Update available");
+        miUpdate.BackColor = Theme.Panel;
+        miUpdate.ForeColor = Theme.Green;
+        miUpdate.Visible = false;
+        miUpdate.Click += delegate
+        {
+            if (updateTag == null) return;
+            try { System.Diagnostics.Process.Start(UpdateCheck.ReleaseUrl(updateTag)); } catch { }
+        };
+        settingsMenu.Items.Add(miUpdate);
+        updateSep = new ToolStripSeparator();
+        updateSep.Visible = false;
+        settingsMenu.Items.Add(updateSep);
         cbUsbOnly = AddToggle(settingsMenu.Items, "USB devices only", true);
         cbHideIf = AddToggle(settingsMenu.Items, "Hide sub-interfaces", false);
         cbNotify = AddToggle(settingsMenu.Items, "Notifications", true);
@@ -2102,6 +2951,7 @@ class MainForm : Form
         cbTop = AddToggle(settingsMenu.Items, "Always on top", false);
         cbTray = AddToggle(settingsMenu.Items, "Close to tray", true);
         cbStartup = AddToggle(settingsMenu.Items, "Start with Windows (in tray)", false);
+        cbUpdates = AddToggle(settingsMenu.Items, "Check for updates", true);
 
         notifyMenuItem = new ToolStripMenuItem("Notification options");
         notifyMenuItem.BackColor = Theme.Panel;
@@ -2207,6 +3057,22 @@ class MainForm : Form
             colItems[ci].CheckedChanged += delegate { OnColumnToggled(idx); };
         }
         settingsMenu.Items.Add(colMenuItem);
+        ToolStripMenuItem miTheme = new ToolStripMenuItem("Theme...");
+        miTheme.BackColor = Theme.Panel;
+        miTheme.ForeColor = Theme.Fg;
+        miTheme.Click += delegate { ShowThemeDialog(); };
+        settingsMenu.Items.Add(miTheme);
+        string[] sizeLabels = new string[TextSizes.Length];
+        for (int i = 0; i < TextSizes.Length; i++) sizeLabels[i] = TextSizes[i] + "%" + (TextSizes[i] == 100 ? " (default)" : "");
+        ToolStripMenuItem miSize = NewSubmenu("Text size");
+        AddChoices((ToolStripDropDownMenu)miSize.DropDown, sizeLabels,
+            delegate { return Array.IndexOf(TextSizes, textSize); },
+            delegate(int i)
+            {
+                ApplyTextSize(TextSizes[i]);
+                PreviewPopup("Text size " + textSize + "%", "Popups and the device list use this size.");
+            });
+        settingsMenu.Items.Add(miSize);
         ToolStripMenuItem miNames = new ToolStripMenuItem("Device nicknames...");
         miNames.BackColor = Theme.Panel;
         miNames.ForeColor = Theme.Fg;
@@ -2217,6 +3083,11 @@ class MainForm : Form
         miCom.ForeColor = Theme.Fg;
         miCom.Click += delegate { ShowComCleanup(); };
         settingsMenu.Items.Add(miCom);
+        ToolStripMenuItem miTerm = new ToolStripMenuItem("Serial terminal...");
+        miTerm.BackColor = Theme.Panel;
+        miTerm.ForeColor = Theme.Fg;
+        miTerm.Click += delegate { ShowTerminalSetup(null, null); };
+        settingsMenu.Items.Add(miTerm);
         settingsMenu.Items.Add(new ToolStripSeparator());
 
         ToolStripMenuItem miCopyAll = new ToolStripMenuItem("Copy all rows");
@@ -2314,6 +3185,7 @@ class MainForm : Form
         trayMenu.Items.Add("Exit", null, delegate { ExitApp(); });
         foreach (ToolStripItem ti in trayMenu.Items) { ti.BackColor = Theme.Panel; ti.ForeColor = Theme.Fg; }
         tray.ContextMenuStrip = trayMenu;
+        trayMenuRef = trayMenu;
 
         debounce = new System.Windows.Forms.Timer();
         debounce.Interval = 300;
@@ -2333,6 +3205,7 @@ class MainForm : Form
         // Restore saved toggles, columns and window geometry first (the toggles' handlers apply
         // their effects), then start saving changes.
         LoadSettings();
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         Startup.Refresh();
         ApplyColumns();
         foreach (KeyValuePair<string, ToolStripMenuItem> kv in SavedItems())
@@ -2347,6 +3220,155 @@ class MainForm : Form
 
         Shown += delegate { FitColumns(); PlaceHint(); };
         RequestRefresh();
+
+        updateTimer = new System.Windows.Forms.Timer();
+        updateTimer.Interval = 15000;
+        updateTimer.Tick += delegate
+        {
+            updateTimer.Interval = 24 * 60 * 60 * 1000;
+            if (cbUpdates.Checked) CheckForUpdate();
+        };
+        updateTimer.Start();
+        cbUpdates.CheckedChanged += delegate
+        {
+            if (cbUpdates.Checked) CheckForUpdate();
+            else ShowUpdate(null);
+        };
+    }
+
+    void CheckForUpdate()
+    {
+        Thread t = new Thread(delegate()
+        {
+            string tag = UpdateCheck.Latest();
+            try { BeginInvoke((MethodInvoker)delegate { if (cbUpdates.Checked) ShowUpdate(tag); }); } catch { }
+        });
+        t.IsBackground = true;
+        t.Start();
+    }
+
+    // A newer release marks the gear with a dot and adds the first menu item; nothing pops up.
+    void ShowUpdate(string tag)
+    {
+        updateTag = UpdateCheck.IsNewer(tag, BuildInfo.Version) ? tag : null;
+        miUpdate.Visible = updateSep.Visible = updateTag != null;
+        if (updateTag != null) miUpdate.Text = "Update available: v" + updateTag + " (open release page)";
+        gearTip.SetToolTip(gearButton, updateTag != null ? "Settings (update available: v" + updateTag + ")" : "Settings");
+        gearButton.Invalidate();
+    }
+
+    // gear > Text size: scales popups and the device list (fonts and row height).
+    void ApplyTextSize(int pct)
+    {
+        textSize = pct;
+        float s = pct / 100f;
+        ToastForm.SetScale(s);
+        listFont = new Font("Consolas", 10f * s);
+        listBold = new Font("Consolas", 10f * s, FontStyle.Bold);
+        headFont = new Font("Segoe UI", 8.25f * s, FontStyle.Bold);
+        list.Font = listFont;
+        ImageList rowHeight = new ImageList();   // the row-height trick, as in the constructor
+        rowHeight.ImageSize = new Size(1, (int)Math.Round(26 * s));
+        list.SmallImageList = rowHeight;
+        list.Invalidate();
+    }
+
+    // Switches every open window, menu and popup to another theme without a restart.
+    void ApplyTheme(ThemeDef t)
+    {
+        if (t == null || t == Theme.Current) return;
+        Color[] old = Theme.Snapshot();
+        Theme.Use(t);
+        List<Form> forms = new List<Form>();
+        foreach (Form f in Application.OpenForms) forms.Add(f);
+        foreach (Form f in forms)
+        {
+            Theme.Remap(old, f);
+            if (f.IsHandleCreated) DarkUi.TitleBar(f.Handle);
+        }
+        Theme.Remap(old, settingsMenu);
+        if (trayMenuRef != null) Theme.Remap(old, trayMenuRef);
+        Icon = MakeIcon();
+        tray.Icon = Icon;
+    }
+
+    ThemeForm themeForm;
+
+    void ShowThemeDialog()
+    {
+        if (themeForm != null) { themeForm.Activate(); return; }
+        try
+        {
+            using (ThemeForm f = new ThemeForm(delegate(ThemeDef t) { ApplyTheme(t); SaveSettings(); }))
+            {
+                themeForm = f;
+                if (!Visible)
+                {
+                    f.StartPosition = FormStartPosition.CenterScreen;
+                    f.TopMost = true;
+                }
+                f.ShowDialog(Visible ? this : null);
+            }
+        }
+        finally { themeForm = null; }
+    }
+
+    // Windows switched between light and dark app mode (or another user setting changed).
+    void OnUserPreferenceChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        if (Theme.Mode != "System" || !IsHandleCreated) return;
+        BeginInvoke((Action)delegate
+        {
+            if (themeForm != null) themeForm.Refill();   // the picker shows its own preview until it closes
+            else ApplyTheme(Theme.Wanted());
+        });
+    }
+
+    // The COM port of a device that is connected now, or null.
+    string LivePort(string id)
+    {
+        Dev d;
+        return prev != null && prev.TryGetValue(id, out d) ? PortOf(d) : null;
+    }
+
+    void OpenTerminal(string port)
+    {
+        if (port == null) return;
+        if (string.IsNullOrEmpty(termCmd)) { ShowTerminalSetup(port, null); return; }
+        string err = Terminal.Launch(termCmd, port, termBaud);
+        if (err != null) ShowTerminalSetup(port, err);
+    }
+
+    // gear > Serial terminal, also shown the first time a port is opened, or when the command fails.
+    void ShowTerminalSetup(string openPort, string error)
+    {
+        if (termDialogOpen) return;
+        termDialogOpen = true;
+        bool saved;
+        try
+        {
+            using (TerminalForm f = new TerminalForm(termCmd, termBaud, openPort, error))
+            {
+                if (!Visible)
+                {
+                    f.StartPosition = FormStartPosition.CenterScreen;
+                    f.TopMost = true;
+                }
+                saved = f.ShowDialog(Visible ? this : null) == DialogResult.OK;
+                if (saved)
+                {
+                    termCmd = f.Command;
+                    termBaud = f.Baud;
+                    SaveSettings();
+                }
+            }
+        }
+        finally { termDialogOpen = false; }
+        if (saved && openPort != null)
+        {
+            string err = Terminal.Launch(termCmd, openPort, termBaud);
+            if (err != null) ShowTerminalSetup(openPort, err);
+        }
     }
 
     // ---- settings (UsbWatch.ini next to the exe) ----
@@ -2372,6 +3394,7 @@ class MainForm : Form
         l.Add(new KeyValuePair<string, ToolStripMenuItem>("Notify.Disconnect", nDisc));
         l.Add(new KeyValuePair<string, ToolStripMenuItem>("Notify.Problems", nProb));
         l.Add(new KeyValuePair<string, ToolStripMenuItem>("StickyProblems", cbSticky));
+        l.Add(new KeyValuePair<string, ToolStripMenuItem>("CheckUpdates", cbUpdates));
         for (int i = 0; i < ColNames.Length; i++)
             l.Add(new KeyValuePair<string, ToolStripMenuItem>("Col." + ColNames[i].Replace(":", ""), colItems[i]));
         return l.ToArray();
@@ -2451,6 +3474,11 @@ class MainForm : Form
                 for (int i = 0; i < CornerKeys.Length; i++)
                     if (string.Equals(CornerKeys[i], pv, StringComparison.OrdinalIgnoreCase)) popupCorner = i;
             }
+            if (vals.TryGetValue("TerminalCommand", out pv) && pv.Length > 0) termCmd = pv;
+            int ts;
+            if (TryInt(vals, "TextSize", out ts) && ts >= 75 && ts <= 200) ApplyTextSize(ts);
+            int tb;
+            if (TryInt(vals, "TerminalBaud", out tb) && tb >= 50) termBaud = tb;
             if (vals.TryGetValue("PopupScreen", out pv)) popupOnMouseScreen = string.Equals(pv, "Mouse", StringComparison.OrdinalIgnoreCase);
             foreach (KeyValuePair<string, string> kv in vals)
             {
@@ -2491,6 +3519,13 @@ class MainForm : Form
             lines.Add("PopupSeconds=" + popupSecs);
             lines.Add("PopupPosition=" + CornerKeys[popupCorner]);
             lines.Add("PopupScreen=" + (popupOnMouseScreen ? "Mouse" : "Primary"));
+            lines.Add("Theme=" + Theme.Fixed.Key);
+            lines.Add("ThemeMode=" + Theme.Mode);
+            lines.Add("ThemeDark=" + Theme.DarkPick.Key);
+            lines.Add("ThemeLight=" + Theme.LightPick.Key);
+            lines.Add("TerminalCommand=" + (termCmd ?? ""));
+            lines.Add("TerminalBaud=" + termBaud);
+            lines.Add("TextSize=" + textSize);
             lines.Add("# Device nicknames: Nickname.N = device instance ID|last COM port|last seen|Windows name|nickname");
             int ln = 0;
             foreach (PortLabel l in labels.Values)
@@ -2523,16 +3558,7 @@ class MainForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        try
-        {
-            int on = 1;
-            if (DwmSetWindowAttribute(Handle, 20, ref on, 4) != 0) DwmSetWindowAttribute(Handle, 19, ref on, 4);
-            int cap = 0x002C2221;   // #21222c as COLORREF (Windows 11 only; ignored elsewhere)
-            DwmSetWindowAttribute(Handle, 35, ref cap, 4);
-            int txt = 0x00F2F8F8;   // #f8f8f2
-            DwmSetWindowAttribute(Handle, 36, ref txt, 4);
-        }
-        catch { }
+        DarkUi.TitleBar(Handle);
     }
 
     CheckBox MakeChip(Control parent, string text, bool isChecked)
@@ -2922,6 +3948,7 @@ class MainForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         foreach (ToastForm t in new List<ToastForm>(toasts)) { try { t.Close(); } catch { } }
         toasts.Clear();
         tray.Visible = false;
@@ -3646,18 +4673,75 @@ class MainForm : Form
 
     // Errors get popups of their own: they can stay until clicked, and close themselves when the device
     // is unplugged or recovers. Everything else goes on one activity card, which grows while it is up.
+    // COM devices get popups of their own too, so their copy, terminal and nickname chips always have room.
     void ShowPopups(List<NoteItem> items)
     {
-        List<NoteItem> probs = new List<NoteItem>(), rest = new List<NoteItem>();
-        foreach (NoteItem n in items) (n.Kind == "Problem" ? probs : rest).Add(n);
+        List<NoteItem> probs = new List<NoteItem>(), coms = new List<NoteItem>(), rest = new List<NoteItem>();
+        foreach (NoteItem n in items)
+        {
+            if (n.Kind == "Problem") probs.Add(n);
+            else if (coms.Count < 3 && WantsComPopup(n)) coms.Add(n);
+            else rest.Add(n);
+        }
 
+        bool sounded = false;
         if (probs.Count > 0)
         {
             PlayKindSound("Problem");
+            sounded = true;
             if (probs.Count <= 3) foreach (NoteItem n in probs) ShowToast(BuildToast(n));
             else ShowProblemSummary(probs);
         }
-        if (rest.Count > 0) AddToCard(rest, probs.Count == 0);
+        if (coms.Count > 0)
+        {
+            // A hub that arrived with the COM device folds into its popup rather than opening a card.
+            bool onlyHubs = rest.TrueForAll(delegate(NoteItem n) { return IsHub(n.D); });
+            if (!sounded) PlayKindSound(coms[0].Kind);
+            sounded = true;
+            for (int i = 0; i < coms.Count; i++) ShowComToast(coms[i], i == 0 && onlyHubs ? rest.Count : 0);
+            if (onlyHubs) rest.Clear();
+        }
+        if (rest.Count > 0) AddToCard(rest, !sounded);
+    }
+
+    // A connected COM device, or one leaving while its popup is still up (that popup then shows it).
+    bool WantsComPopup(NoteItem n)
+    {
+        if (PortOf(n.D) == null) return false;
+        if (n.Kind == "Disconnected") return FindComToast(n.D.Id) != null;
+        return true;
+    }
+
+    ToastForm FindComToast(string id)
+    {
+        foreach (ToastForm t in toasts)
+            if (!t.IsClosing && string.Equals(t.ComId, id, StringComparison.OrdinalIgnoreCase)) return t;
+        return null;
+    }
+
+    // One popup per COM device. The same device changing again while it is up updates it in place, and
+    // one that left and came back reads as reconnected.
+    void ShowComToast(NoteItem n, int hubs)
+    {
+        ToastForm t = FindComToast(n.D.Id);
+        if (t != null && t.ComItem != null && t.ComItem.Kind == "Disconnected" && n.Kind == "Connected") n.Kind = "Reconnected";
+        bool fresh = t == null;
+        if (fresh)
+        {
+            t = new ToastForm();
+            t.ComId = n.D.Id;
+        }
+        t.ComItem = n;
+        t.ResetContent();
+        FillOne(t, n);
+        if (hubs > 0) t.AddLine("+ " + hubs + " USB hub" + (hubs == 1 ? "" : "s"), Theme.Dim);
+        if (fresh) ShowToast(t);
+        else
+        {
+            t.Prepare();
+            t.Invalidate();
+            Restack();
+        }
     }
 
     void ShowProblemSummary(List<NoteItem> probs)
@@ -3803,6 +4887,8 @@ class MainForm : Form
             t.NameText = LabelOf(d.Id) != null ? "edit nickname" : "nickname";
             t.NameDev = d;
             t.OnName = OnToastName;
+            t.TermPort = port;
+            t.OnTerm = delegate(ToastForm f) { OpenTerminal(f.TermPort); };
         }
 
         string errText;
@@ -4094,6 +5180,7 @@ class MainForm : Form
                 if (!tray) PostMessage((IntPtr)0xFFFF, ShowMsg, IntPtr.Zero, IntPtr.Zero);
                 return;
             }
+            Theme.LoadSaved(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "UsbWatch.ini"));
             Application.EnableVisualStyles();
             Application.Run(new MainForm(tray));
             GC.KeepAlive(single);
