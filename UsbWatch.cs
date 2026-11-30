@@ -2666,7 +2666,7 @@ class MainForm : Form
     ToolStripMenuItem cbUsbOnly, cbHideIf, cbNotify, cbAuto, cbLog, cbTop, cbTray;
     ToolStripMenuItem cbStartup;    // not in SavedItems(): its state lives in the registry
     // Notification options (gear > Notification options)
-    ToolStripMenuItem cbPopup, cbQuiet, cbSticky, cbSound, nConn, nDisc, nProb, notifyMenuItem, miClearMuted, miTest;
+    ToolStripMenuItem cbPopup, cbInFront, cbSticky, cbSound, nConn, nDisc, nProb, notifyMenuItem, miClearMuted, miTest;
     ToolStripDropDownMenu notifySub;
     ToolStripItem muteItem;
     HashSet<string> muted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // muted VID:PIDs (notifications only)
@@ -2693,7 +2693,7 @@ class MainForm : Form
     static readonly int[] DurationChoices = { 3, 5, 8, 15, 30 };
     static readonly string[] CornerKeys = { "BottomRight", "BottomLeft", "TopRight", "TopLeft" };
     int popupSecs = 5;
-    int popupCorner = 0;              // index into CornerKeys
+    int popupCorner = 2;              // index into CornerKeys; top right by default
     static readonly int[] TextSizes = { 100, 115, 130, 150, 175 };   // gear > Text size, in percent
     int textSize = 100;
     bool popupOnMouseScreen;          // false = primary screen
@@ -2963,7 +2963,7 @@ class MainForm : Form
         notifySub.ShowImageMargin = false;
         notifySub.ShowCheckMargin = true;
         cbPopup = AddToggle(notifySub.Items, "UsbWatch popups (off = Windows balloons)", true);
-        cbQuiet = AddToggle(notifySub.Items, "Skip while this window is in front", true);
+        cbInFront = AddToggle(notifySub.Items, "Show popups while UsbWatch is open", false);
         cbSticky = AddToggle(notifySub.Items, "Problems stay until clicked", true);
         cbSound = AddToggle(notifySub.Items, "Play a sound", false);
 
@@ -3009,7 +3009,7 @@ class MainForm : Form
 
         miPosition = NewSubmenu("Popup position");
         ToolStripDropDownMenu posSub = (ToolStripDropDownMenu)miPosition.DropDown;
-        AddChoices(posSub, new string[] { "Bottom right (default)", "Bottom left", "Top right", "Top left" },
+        AddChoices(posSub, new string[] { "Bottom right", "Bottom left", "Top right (default)", "Top left" },
             delegate { return popupCorner; },
             delegate(int i) { popupCorner = i; PreviewPopup("Popups appear here", "Newest nearest the corner."); });
         posSub.Items.Add(new ToolStripSeparator());
@@ -3388,7 +3388,7 @@ class MainForm : Form
         l.Add(new KeyValuePair<string, ToolStripMenuItem>("AlwaysOnTop", cbTop));
         l.Add(new KeyValuePair<string, ToolStripMenuItem>("CloseToTray", cbTray));
         l.Add(new KeyValuePair<string, ToolStripMenuItem>("Popups", cbPopup));
-        l.Add(new KeyValuePair<string, ToolStripMenuItem>("QuietWhenInFront", cbQuiet));
+        l.Add(new KeyValuePair<string, ToolStripMenuItem>("PopupsWhenInFront", cbInFront));
         l.Add(new KeyValuePair<string, ToolStripMenuItem>("PlaySound", cbSound));
         l.Add(new KeyValuePair<string, ToolStripMenuItem>("Notify.Connect", nConn));
         l.Add(new KeyValuePair<string, ToolStripMenuItem>("Notify.Disconnect", nDisc));
@@ -3458,6 +3458,9 @@ class MainForm : Form
                 else if (v == "0" || v == "false") kv.Value.Checked = false;
             }
             string mv;
+            // Before 1.6.1 this was "Skip while this window is in front" (the opposite).
+            if (!vals.ContainsKey("PopupsWhenInFront") && vals.TryGetValue("QuietWhenInFront", out mv))
+                cbInFront.Checked = mv.Trim() == "0" || mv.Trim().ToLowerInvariant() == "false";
             if (vals.TryGetValue("MutedDevices", out mv))
             {
                 foreach (string part in mv.Split(','))
@@ -4365,7 +4368,7 @@ class MainForm : Form
 
     bool QuietNow()
     {
-        return cbQuiet.Checked && Visible && WindowState != FormWindowState.Minimized && Form.ActiveForm == this;
+        return !cbInFront.Checked && Visible && WindowState != FormWindowState.Minimized && Form.ActiveForm == this;
     }
 
     bool KindEnabled(string kind)
@@ -4600,12 +4603,17 @@ class MainForm : Form
     // interface (&MI_xx). When the parent is in the same batch with the same event, fold the interface
     // rows into it so one plug-in is one notification. Interface rows with a different event (for
     // example an error on one interface) stay separate. The list still shows every row.
+    //
+    // When one of those interfaces is a COM port (a dev board's virtual COM port), the notification is
+    // about that port instead: it keeps its name, port and chips, and the device itself plus its other
+    // interfaces become the "+ N interfaces" count.
     List<NoteItem> GroupInterfaces(List<NoteItem> items)
     {
         List<NoteItem> res = new List<NoteItem>();
+        Dictionary<NoteItem, List<NoteItem>> kids = new Dictionary<NoteItem, List<NoteItem>>();
         foreach (NoteItem n in items)
         {
-            if (Regex.IsMatch(n.D.Id, "&MI_\\d\\d"))
+            if (IsInterface(n.D))
             {
                 string vp = VidPid(n.D.Id);
                 NoteItem parent = null;
@@ -4613,18 +4621,67 @@ class MainForm : Form
                 {
                     foreach (NoteItem o in items)
                     {
-                        if (o != n && SameEvent(o.Kind, n.Kind) && !Regex.IsMatch(o.D.Id, "&MI_\\d\\d") && VidPid(o.D.Id) == vp)
+                        if (o != n && SameEvent(o.Kind, n.Kind) && !IsInterface(o.D) && VidPid(o.D.Id) == vp)
                         {
                             parent = o;
                             break;
                         }
                     }
                 }
-                if (parent != null) { parent.Extra++; continue; }
+                if (parent != null)
+                {
+                    if (!kids.ContainsKey(parent)) kids[parent] = new List<NoteItem>();
+                    kids[parent].Add(n);
+                    continue;
+                }
             }
             res.Add(n);
         }
-        return res;
+
+        List<NoteItem> outp = new List<NoteItem>();
+        foreach (NoteItem n in res)
+        {
+            List<NoteItem> ks;
+            if (!kids.TryGetValue(n, out ks)) { outp.Add(n); continue; }
+            List<NoteItem> coms = ks.FindAll(delegate(NoteItem k) { return PortOf(k.D) != null; });
+            if (coms.Count == 0)
+            {
+                n.Extra += ks.Count;
+                outp.Add(n);
+                continue;
+            }
+            coms[0].Extra += 1 + n.Extra + ks.Count - coms.Count;   // the device itself and its other interfaces
+            outp.AddRange(coms);   // a device with two COM ports gets both
+        }
+        return outp;
+    }
+
+    static bool IsInterface(Dev d) { return Regex.IsMatch(d.Id, "&MI_\\d\\d"); }
+
+    // A composite device can reach the activity card a moment before its COM interface finishes
+    // installing. Move it into the COM port's popup, so one plug-in is still one notification.
+    void AbsorbCardParent(NoteItem com)
+    {
+        if (liveCard == null || liveCard.IsClosing || liveCard.Items == null || !IsInterface(com.D)) return;
+        string vp = VidPid(com.D.Id);
+        if (vp.Length == 0) return;
+        NoteItem parent = liveCard.Items.Find(delegate(NoteItem o)
+        {
+            return !IsInterface(o.D) && VidPid(o.D.Id) == vp && SameEvent(o.Kind, com.Kind);
+        });
+        if (parent == null) return;
+        liveCard.Items.Remove(parent);
+        com.Extra += 1 + parent.Extra;
+        if (liveCard.Items.Count == 0)
+        {
+            liveCard.Dismiss();
+            liveCard = null;
+            return;
+        }
+        FillCard(liveCard);
+        liveCard.Prepare();
+        liveCard.Invalidate();
+        Restack();
     }
 
     // Shows the popups without plugging anything in: a device with a hub that came along, a failed
@@ -4696,6 +4753,7 @@ class MainForm : Form
         {
             // A hub that arrived with the COM device folds into its popup rather than opening a card.
             bool onlyHubs = rest.TrueForAll(delegate(NoteItem n) { return IsHub(n.D); });
+            foreach (NoteItem c in coms) AbsorbCardParent(c);
             if (!sounded) PlayKindSound(coms[0].Kind);
             sounded = true;
             for (int i = 0; i < coms.Count; i++) ShowComToast(coms[i], i == 0 && onlyHubs ? rest.Count : 0);

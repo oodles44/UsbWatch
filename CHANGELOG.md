@@ -7,6 +7,11 @@ version from it. Keep the format: a `## [x.y.z] - date` heading per release foll
 with the newest release first (do not add an `[Unreleased]` heading above it). The build date/time is
 appended to the version automatically at build time.
 
+## [1.6.1] - 2026-11-30
+- Fixed: a dev board whose COM port is one interface of a USB composite device showed a "USB Composite Device" popup without its port or chips. The popup is now about the COM port (name, port, copy / terminal / nickname chips), with the device's other parts counted as "+ N interfaces", including when the device appears a moment before its COM port
+- Notification options: "Skip while this window is in front" is now "Show popups while UsbWatch is open" (off by default, same behavior). Turn it on to get popups while you work in UsbWatch, handy for debugging. Your current choice carries over
+- Popups now appear top right by default (gear > Notification options > Popup position). A position you already chose is kept
+
 ## [1.6.0] - 2026-11-30
 - Themes: gear > Theme... opens a gallery of preview cards for Dracula (default), Catppuccin (Mocha, Macchiato, Frappé, Latte), Nord, Gruvbox (Dark, Light), Tokyo Night (Night, Storm), One Dark, Rosé Pine (main, Moon, Dawn) and Solarized (Dark, Light). Clicking one switches the whole app right away: title bar, menus, dialogs and popups, including light themes
 - Match Windows: pick one theme for dark mode and one for light mode, and UsbWatch switches when Windows' app mode changes. While the picker is open it previews the theme you are picking, even for the mode Windows is not in
