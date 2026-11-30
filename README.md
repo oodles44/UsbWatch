@@ -11,6 +11,7 @@ A small, dark-themed Windows tool that shows USB devices as they connect and dis
 - **Device nicknames.** Nickname a port "power supply" and it shows as **power supply (COM7)** everywhere. The nickname follows the device, not the number (see [Device nicknames](#device-nicknames)).
 - **Useful popups.** Dark, color-coded popups appear in a corner of your choice (bottom-right by default) without stealing focus, showing the device, its COM port, VID:PID and whether it enumerated OK. Click one to jump to that device's row, or use its chip to copy the COM port. Problems stay up until clicked (optional). A composite device and its interfaces count as one notification. A device that errors and then recovers reports how long it took, and one that keeps reconnecting is flagged as flapping.
 - **One box, not a pile.** Devices that change together share one popup, and a device that connects while that popup is up joins it instead of opening another. A hub that shows up alongside a device (USB-C ports often bring their root hub) folds into a "+ 1 USB hub" line. Errors get their own popup and are never held back. Popups can be skipped while the window is in front, filtered by connect / disconnect / problems, or muted per device.
+- **COM number cleanup.** Free the COM numbers Windows keeps for unplugged serial devices, so new boards get low numbers again (see [Cleaning up COM ports](#cleaning-up-com-ports)).
 - **Runs in the tray.** Closing the window can hide it to the tray; right-click the tray icon to exit.
 - **Remembers your setup.** Toggles, visible columns and window size/position are saved to `UsbWatch.ini` next to the exe.
 
@@ -40,6 +41,7 @@ The toolbar has **Pause**, **List current** (shows what is plugged in right now)
 | Notification options | UsbWatch popups or Windows balloons, skip while the window is in front, problems stay until clicked, optional sound, popup duration (3 to 30 s presets, or a custom 1 to 120 s), popup position (any corner, on the primary screen or the one with the mouse), notify on connect / disconnect / problems, send test notification, clear muted devices |
 | Columns | Choose any of Time, Event, Device, Class, VID:PID, Port, Status |
 | Device nicknames... | Add, edit or remove device nicknames, or clear them all (also in the tray menu) |
+| Clean up COM ports... | Remove unplugged COM devices from Windows to free their COM numbers (also in the tray menu) |
 | Copy all rows | Copy the whole list to the clipboard |
 | About | Version and changelog |
 
@@ -55,6 +57,16 @@ A nickname is a label for your own benefit: UsbWatch shows it in place of the Wi
 - **Composite devices** (a device with several interfaces, such as a debug probe) show one row per interface. A nickname labels only the row you gave it to.
 - **The Device nicknames window** lists the COM devices connected now and every nicknamed device, with its last COM number and when it was last seen. Edit (double-click or F2), remove (Delete) or **Clear all nicknames** (click twice to confirm).
 - Nicknames are saved to `UsbWatch.ini` as `Nickname.N` lines. Clearing them only affects UsbWatch, not Windows' own COM port numbering.
+
+### Cleaning up COM ports
+
+Windows gives a serial device a COM number the first time it sees it, and keeps that number reserved after the device is unplugged. It also remembers the device as a hidden ("ghost") entry. Plug in enough boards and new ones land on COM30 and up. **Clean up COM ports...** frees those numbers.
+
+- **The list** shows each unplugged COM device with its port, Windows name, nickname, when Windows last saw it and its type. It also shows any COM number that is still reserved with no device behind it. Hover a row for its device instance ID.
+- **Pick what to remove:** click the box at the start of a row (or press Space), or use **Select all**, **Select none** or **Unseen 30+ days**. Nicknamed devices start unchecked.
+- **Remove** (click twice to confirm) asks for admin rights through the usual Windows prompt. UsbWatch itself keeps running as a normal user: it starts a second copy of itself with admin rights (`UsbWatch.exe --purge-com <job file>`) that does the removal and exits.
+- **What removal does:** the same as **Uninstall device** in Device Manager (with hidden devices shown). Afterwards, any COM number the device held that no other device claims is released in the Windows COM port database. A device that was plugged back in since the scan is skipped.
+- **What it does not do:** drivers stay installed, and only USB serial devices (including FTDI) can be removed. Bluetooth and other COM ports are listed but left alone. A removed device that comes back is set up again as normal: it gets the lowest free COM number, and its nickname still applies because nicknames follow the device ID, not the number.
 
 ### Starting with Windows
 

@@ -7,6 +7,13 @@ version from it. Keep the format: a `## [x.y.z] - date` heading per release foll
 with the newest release first (do not add an `[Unreleased]` heading above it). The build date/time is
 appended to the version automatically at build time.
 
+## [1.5.0] - 2026-11-30
+- New Clean up COM ports window (gear menu or tray menu): frees the COM numbers Windows keeps reserved for unplugged serial devices, so new devices get low numbers again
+- Lists each unplugged COM device with its port, Windows name, nickname, when Windows last saw it and its type, plus any COM numbers still reserved with no device behind them
+- Check the ones to remove, or use Select all, Select none or Unseen 30+ days; Remove asks for admin rights once (UsbWatch stays unelevated) and works like Uninstall device in Device Manager
+- Only USB serial devices can be removed; Bluetooth and other COM ports are listed but left alone. Nicknamed devices start unchecked
+- Drivers stay installed: a removed device that comes back gets the lowest free COM number and keeps its nickname
+
 ## [1.4.0] - 2026-11-29
 - Device nicknames: give a device a nickname like "power supply" and it shows as "power supply (COM7)" in the list, popups and log. The COM number is always the current one
 - Nicknames follow the device itself (its Windows instance ID, usually its serial number), so they stay right when its COM number changes

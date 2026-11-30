@@ -222,6 +222,711 @@ class NameForm : Form
     }
 }
 
+// One row in the COM cleanup window: an unplugged COM device, or a reserved number no device holds.
+class ComEntry
+{
+    public string Id, Port, Name, Nick, Kind;
+    public int Num;              // 0 when the device has no COMn PortName
+    public DateTime Seen;        // last arrival or removal Windows recorded, or MinValue
+    public bool CanRemove;       // USB serial devices and orphan numbers; Bluetooth and others are left alone
+    public bool Orphan;          // a ComDB reservation with no device behind it
+    public bool Check;
+}
+
+// Windows' side of COM numbers. Each serial device keeps its COM number (its PortName) for as long as
+// Windows remembers the device, and the number stays marked in the COM Name Arbiter's ComDB bitmap.
+// Scan only reads and needs no rights; Purge needs admin, so UsbWatch runs it in an elevated copy of
+// itself (--purge-com <job file>).
+static class ComPorts
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct DevInfo { public int cbSize; public Guid ClassGuid; public int DevInst; public IntPtr Reserved; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PropKey { public Guid Fmt; public int Pid; }
+
+    const int DIGCF_ALLCLASSES = 4, SPDRP_DEVICEDESC = 0, SPDRP_FRIENDLYNAME = 0x0C;
+    const int DICS_FLAG_GLOBAL = 1, DIREG_DEV = 1, KEY_READ = 0x20019, CR_SUCCESS = 0;
+    const int DEVPROP_TYPE_FILETIME = 0x10;
+    static readonly IntPtr Invalid = new IntPtr(-1);
+    static Guid PortsClass = new Guid("4d36e978-e325-11ce-bfc1-08002be10318");
+    static readonly Guid DateProps = new Guid("83da6326-97a6-4088-9453-a1923f573b29");   // pid 102 last arrival, 103 last removal
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SetupDiGetClassDevsW")]
+    static extern IntPtr GetClassDevs(ref Guid cls, string enumerator, IntPtr hwnd, int flags);
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SetupDiGetClassDevsW")]
+    static extern IntPtr GetAllDevs(IntPtr cls, string enumerator, IntPtr hwnd, int flags);
+    [DllImport("setupapi.dll", SetLastError = true, EntryPoint = "SetupDiCreateDeviceInfoList")]
+    static extern IntPtr CreateList(ref Guid cls, IntPtr hwnd);
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SetupDiOpenDeviceInfoW")]
+    static extern bool OpenInfo(IntPtr set, string id, IntPtr hwnd, int flags, ref DevInfo d);
+    [DllImport("setupapi.dll", SetLastError = true, EntryPoint = "SetupDiEnumDeviceInfo")]
+    static extern bool EnumDevice(IntPtr set, int index, ref DevInfo d);
+    [DllImport("setupapi.dll", EntryPoint = "SetupDiDestroyDeviceInfoList")]
+    static extern bool DestroyList(IntPtr set);
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SetupDiGetDeviceInstanceIdW")]
+    static extern bool GetInstanceId(IntPtr set, ref DevInfo d, StringBuilder id, int size, out int need);
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SetupDiGetDeviceRegistryPropertyW")]
+    static extern bool GetRegProp(IntPtr set, ref DevInfo d, int prop, out int type, byte[] buf, int size, out int need);
+    [DllImport("setupapi.dll", SetLastError = true, EntryPoint = "SetupDiOpenDevRegKey")]
+    static extern IntPtr OpenDevKey(IntPtr set, ref DevInfo d, int scope, int profile, int keyType, int access);
+    [DllImport("setupapi.dll", SetLastError = true, EntryPoint = "SetupDiGetDevicePropertyW")]
+    static extern bool GetDevProp(IntPtr set, ref DevInfo d, ref PropKey key, out int type, byte[] buf, int size, out int need, int flags);
+    [DllImport("cfgmgr32.dll")]
+    static extern int CM_Get_DevNode_Status(out int status, out int problem, int devInst, int flags);
+    [DllImport("newdev.dll", SetLastError = true)]
+    static extern bool DiUninstallDevice(IntPtr hwnd, IntPtr set, ref DevInfo d, int flags, out bool reboot);
+    [DllImport("msports.dll")]
+    static extern int ComDBOpen(out IntPtr db);
+    [DllImport("msports.dll")]
+    static extern int ComDBClose(IntPtr db);
+    [DllImport("msports.dll")]
+    static extern int ComDBReleasePort(IntPtr db, int port);
+
+    delegate void Visit(IntPtr set, ref DevInfo d);
+
+    static void ForEach(IntPtr set, Visit visit)
+    {
+        if (set == Invalid || set == IntPtr.Zero) return;
+        try
+        {
+            DevInfo d = new DevInfo();
+            d.cbSize = Marshal.SizeOf(typeof(DevInfo));
+            for (int i = 0; EnumDevice(set, i, ref d); i++) visit(set, ref d);
+        }
+        finally { DestroyList(set); }
+    }
+
+    static string InstanceId(IntPtr set, ref DevInfo d)
+    {
+        StringBuilder sb = new StringBuilder(512);
+        int need;
+        return GetInstanceId(set, ref d, sb, sb.Capacity, out need) ? sb.ToString() : null;
+    }
+
+    static string RegText(IntPtr set, ref DevInfo d, int prop)
+    {
+        byte[] buf = new byte[2048];
+        int type, need;
+        if (!GetRegProp(set, ref d, prop, out type, buf, buf.Length, out need)) return null;
+        string s = Encoding.Unicode.GetString(buf, 0, Math.Min(Math.Max(0, need), buf.Length)).TrimEnd('\0');
+        return s.Length > 0 ? s : null;
+    }
+
+    static string PortName(IntPtr set, ref DevInfo d)
+    {
+        IntPtr h = OpenDevKey(set, ref d, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ);
+        if (h == Invalid || h == IntPtr.Zero) return null;
+        try
+        {
+            using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.RegistryKey.FromHandle(
+                new Microsoft.Win32.SafeHandles.SafeRegistryHandle(h, true)))
+                return k.GetValue("PortName") as string;
+        }
+        catch { return null; }
+    }
+
+    static DateTime DateProp(IntPtr set, ref DevInfo d, int pid)
+    {
+        PropKey key = new PropKey();
+        key.Fmt = DateProps;
+        key.Pid = pid;
+        byte[] buf = new byte[8];
+        int type, need;
+        try
+        {
+            if (!GetDevProp(set, ref d, ref key, out type, buf, 8, out need, 0) || type != DEVPROP_TYPE_FILETIME) return DateTime.MinValue;
+            long ft = BitConverter.ToInt64(buf, 0);
+            return ft > 0 ? DateTime.FromFileTime(ft) : DateTime.MinValue;
+        }
+        catch { return DateTime.MinValue; }   // older Windows without these properties
+    }
+
+    static bool Present(ref DevInfo d)
+    {
+        int status, problem;
+        return CM_Get_DevNode_Status(out status, out problem, d.DevInst, 0) == CR_SUCCESS;
+    }
+
+    public static int PortNum(string port)
+    {
+        int n;
+        if (port == null || !port.StartsWith("COM", StringComparison.OrdinalIgnoreCase)) return 0;
+        return int.TryParse(port.Substring(3), out n) && n >= 1 && n <= 2048 ? n : 0;
+    }
+
+    public static bool IsAdmin()
+    {
+        try
+        {
+            return new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
+                .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+        catch { return false; }
+    }
+
+    // COM numbers marked as taken in ComDB.
+    public static HashSet<int> Reserved()
+    {
+        HashSet<int> r = new HashSet<int>();
+        try
+        {
+            using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                @"SYSTEM\CurrentControlSet\Control\COM Name Arbiter"))
+            {
+                byte[] db = k != null ? k.GetValue("ComDB") as byte[] : null;
+                if (db != null)
+                    for (int i = 0; i < db.Length * 8; i++)
+                        if ((db[i / 8] & (1 << (i % 8))) != 0) r.Add(i + 1);
+            }
+        }
+        catch { }
+        return r;
+    }
+
+    // COM numbers some device still claims: any device of any class (plugged in or not) with a COMn
+    // PortName, plus the live serial ports Windows lists in SERIALCOMM.
+    public static HashSet<int> Holders()
+    {
+        HashSet<int> held = new HashSet<int>();
+        ForEach(GetAllDevs(IntPtr.Zero, null, IntPtr.Zero, DIGCF_ALLCLASSES), delegate(IntPtr s, ref DevInfo d)
+        {
+            int n = PortNum(PortName(s, ref d));
+            if (n > 0) held.Add(n);
+        });
+        try
+        {
+            using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DEVICEMAP\SERIALCOMM"))
+                if (k != null)
+                    foreach (string v in k.GetValueNames())
+                    {
+                        int n = PortNum(k.GetValue(v) as string);
+                        if (n > 0) held.Add(n);
+                    }
+        }
+        catch { }
+        return held;
+    }
+
+    // Unplugged devices in the Ports class, then reserved numbers that no device holds.
+    public static List<ComEntry> Scan(Func<string, string> nickOf)
+    {
+        List<ComEntry> list = new List<ComEntry>();
+        ForEach(GetClassDevs(ref PortsClass, null, IntPtr.Zero, 0), delegate(IntPtr s, ref DevInfo d)
+        {
+            if (Present(ref d)) return;
+            ComEntry e = new ComEntry();
+            e.Id = InstanceId(s, ref d);
+            if (e.Id == null) return;
+            e.Port = PortName(s, ref d);
+            e.Num = PortNum(e.Port);
+            e.Name = RegText(s, ref d, SPDRP_FRIENDLYNAME) ?? RegText(s, ref d, SPDRP_DEVICEDESC) ?? e.Id;
+            DateTime came = DateProp(s, ref d, 102), gone = DateProp(s, ref d, 103);
+            e.Seen = gone > came ? gone : came;
+            string bus = e.Id.Split('\\')[0].ToUpperInvariant();
+            e.CanRemove = bus == "USB" || bus == "FTDIBUS";
+            e.Kind = bus == "USB" ? "USB" : bus == "FTDIBUS" ? "USB (FTDI)" : bus == "BTHENUM" ? "Bluetooth: kept" : bus + ": kept";
+            e.Nick = nickOf != null ? nickOf(e.Id) : null;
+            e.Check = e.CanRemove && e.Nick == null;
+            list.Add(e);
+        });
+
+        HashSet<int> held = Holders();
+        foreach (int n in Reserved())
+        {
+            if (held.Contains(n)) continue;
+            ComEntry e = new ComEntry();
+            e.Port = "COM" + n;
+            e.Num = n;
+            e.Name = "(no device, number still reserved)";
+            e.Kind = "number only";
+            e.Seen = DateTime.MinValue;
+            e.CanRemove = e.Orphan = e.Check = true;
+            list.Add(e);
+        }
+
+        list.Sort(delegate(ComEntry a, ComEntry b)
+        {
+            int na = a.Num > 0 ? a.Num : int.MaxValue, nb = b.Num > 0 ? b.Num : int.MaxValue;
+            return na != nb ? na.CompareTo(nb) : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+        });
+        return list;
+    }
+
+    // Needs admin. Removes each listed device (only if it is in the Ports class and still unplugged), the way
+    // Device Manager's Uninstall device does, then releases every listed or just-freed number that no device
+    // holds any more. Returns one result line per action.
+    public static List<string> Purge(List<string> ids, List<int> ports)
+    {
+        List<string> res = new List<string>();
+        List<int> freed = new List<int>(ports);
+        foreach (string id in ids)
+        {
+            IntPtr set = CreateList(ref PortsClass, IntPtr.Zero);
+            if (set == Invalid) { res.Add("failed|" + id + "|" + Marshal.GetLastWin32Error()); continue; }
+            try
+            {
+                DevInfo d = new DevInfo();
+                d.cbSize = Marshal.SizeOf(typeof(DevInfo));
+                if (!OpenInfo(set, id, IntPtr.Zero, 0, ref d)) { res.Add("skipped|" + id + "|not found"); continue; }
+                if (Present(ref d)) { res.Add("skipped|" + id + "|connected now"); continue; }
+                int n = PortNum(PortName(set, ref d));
+                bool reboot;
+                if (DiUninstallDevice(IntPtr.Zero, set, ref d, 0, out reboot))
+                {
+                    res.Add("removed|" + id + "|" + n);
+                    if (n > 0) freed.Add(n);
+                    if (reboot) res.Add("reboot");
+                }
+                else res.Add("failed|" + id + "|" + Marshal.GetLastWin32Error());
+            }
+            finally { DestroyList(set); }
+        }
+
+        HashSet<int> held = Holders(), reserved = Reserved();
+        List<int> release = new List<int>();
+        foreach (int n in freed) if (reserved.Contains(n) && !held.Contains(n) && !release.Contains(n)) release.Add(n);
+        if (release.Count > 0)
+        {
+            IntPtr db;
+            int rc = ComDBOpen(out db);
+            if (rc != 0) res.Add("dbfailed|" + rc);
+            else
+            {
+                try
+                {
+                    foreach (int n in release)
+                    {
+                        rc = ComDBReleasePort(db, n);
+                        res.Add(rc == 0 ? "released|" + n : "relfailed|" + n + "|" + rc);
+                    }
+                }
+                finally { ComDBClose(db); }
+            }
+        }
+        return res;
+    }
+
+    // The elevated side of --purge-com: reads the job file (D|instance id, P|number), purges, and
+    // writes the result lines next to it.
+    public static void RunJob(string path)
+    {
+        List<string> res;
+        try
+        {
+            List<string> ids = new List<string>();
+            List<int> ports = new List<int>();
+            foreach (string line in File.ReadAllLines(path))
+            {
+                if (line.StartsWith("D|")) ids.Add(line.Substring(2));
+                else if (line.StartsWith("P|")) { int n; if (int.TryParse(line.Substring(2), out n) && n > 0) ports.Add(n); }
+            }
+            res = Purge(ids, ports);
+        }
+        catch (Exception ex) { res = new List<string>(); res.Add("error|" + ex.Message); }
+        try { File.WriteAllLines(path + ".result", res.ToArray()); } catch { }
+    }
+}
+
+// gear > Clean up COM ports: lists unplugged COM devices and reserved numbers no device holds, and
+// removes the checked ones in one admin step so new devices get low COM numbers again.
+class ComCleanupForm : Form
+{
+    ListView view;
+    Label intro, status;
+    Button selAll, selNone, selOld, removeBtn;
+    bool confirm, busy, fitting;
+    Func<string, string> nickOf;
+    List<ComEntry> rows = new List<ComEntry>();
+    const int OldDays = 30;
+
+    public ComCleanupForm(Func<string, string> nickOf)
+    {
+        this.nickOf = nickOf;
+
+        Text = "Clean up COM ports";
+        Font = new Font("Segoe UI", 9f);
+        BackColor = Theme.Bg;
+        ForeColor = Theme.Fg;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterParent;
+        ClientSize = new Size(840, 440);
+        MinimumSize = new Size(720, 320);
+
+        intro = new Label();
+        intro.Text = "Windows keeps a COM number reserved for every serial device it has seen, even unplugged ones, so new "
+            + "devices get higher and higher numbers. Removing an unplugged device here frees its number, like Uninstall "
+            + "device in Device Manager. Drivers stay installed, and a device that comes back gets the lowest free number "
+            + "and keeps its nickname. Windows asks for admin rights when you click Remove.";
+        intro.ForeColor = Theme.Dim;
+        intro.Dock = DockStyle.Top;
+        intro.Padding = new Padding(14, 10, 14, 10);
+
+        view = new ListView();
+        view.View = View.Details;
+        view.FullRowSelect = true;
+        view.MultiSelect = false;
+        view.HideSelection = false;
+        view.BorderStyle = BorderStyle.None;
+        view.BackColor = Theme.Bg;
+        view.ForeColor = Theme.Fg;
+        view.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+        view.OwnerDraw = true;
+        view.ShowItemToolTips = true;
+        view.Dock = DockStyle.Fill;
+        view.Columns.Add("", 30);
+        view.Columns.Add("Port", 70);
+        view.Columns.Add("Device", 270);
+        view.Columns.Add("Nickname", 130);
+        view.Columns.Add("Last seen", 100);
+        view.Columns.Add("Type", 120);
+        view.DrawColumnHeader += delegate(object s, DrawListViewColumnHeaderEventArgs e)
+        {
+            using (SolidBrush b = new SolidBrush(Theme.Panel)) e.Graphics.FillRectangle(b, e.Bounds);
+            using (Pen p = new Pen(Theme.Line)) e.Graphics.DrawLine(p, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+            TextRenderer.DrawText(e.Graphics, e.Header.Text, Font, new Rectangle(e.Bounds.X + 6, e.Bounds.Y, e.Bounds.Width - 8, e.Bounds.Height),
+                Theme.Dim, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        };
+        view.DrawItem += delegate(object s, DrawListViewItemEventArgs e) { };   // cells are drawn below
+        view.DrawSubItem += delegate(object s, DrawListViewSubItemEventArgs e) { DrawCell(e); };
+        view.MouseDown += delegate(object s, MouseEventArgs e)
+        {
+            ListViewHitTestInfo hit = view.HitTest(e.Location);
+            if (e.Button == MouseButtons.Left && hit.Item != null && e.X < view.Columns[0].Width) Toggle((ComEntry)hit.Item.Tag);
+        };
+        view.DoubleClick += delegate
+        {
+            Point p = view.PointToClient(Cursor.Position);
+            if (p.X >= view.Columns[0].Width && view.SelectedItems.Count == 1) Toggle((ComEntry)view.SelectedItems[0].Tag);
+        };
+        view.KeyDown += delegate(object s, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Space && view.SelectedItems.Count == 1) { Toggle((ComEntry)view.SelectedItems[0].Tag); e.Handled = true; }
+        };
+        view.HandleCreated += delegate { DarkUi.Scrollbars(view); };
+        view.Resize += delegate { FitColumns(); };
+        view.ColumnWidthChanged += delegate(object s, ColumnWidthChangedEventArgs e) { if (e.ColumnIndex != 5) FitColumns(); };
+
+        status = new Label();
+        status.Dock = DockStyle.Bottom;
+        status.Height = 30;
+        status.Padding = new Padding(14, 7, 14, 0);
+        status.ForeColor = Theme.Dim;
+        status.AutoEllipsis = true;
+
+        Panel foot = new Panel();
+        foot.Dock = DockStyle.Bottom;
+        foot.Height = 48;
+        foot.BackColor = Theme.Panel;
+
+        selAll = DarkUi.MakeButton("Select all", 90);
+        selAll.Location = new Point(14, 10);
+        selAll.Click += delegate { SelectWhere(delegate(ComEntry r) { return true; }); };
+        foot.Controls.Add(selAll);
+
+        selNone = DarkUi.MakeButton("Select none", 96);
+        selNone.Location = new Point(110, 10);
+        selNone.Click += delegate { SelectWhere(delegate(ComEntry r) { return false; }); };
+        foot.Controls.Add(selNone);
+
+        selOld = DarkUi.MakeButton("Unseen " + OldDays + "+ days", 128);
+        selOld.Location = new Point(212, 10);
+        selOld.Click += delegate
+        {
+            SelectWhere(delegate(ComEntry r)
+            {
+                return r.Orphan || (r.Nick == null && r.Seen != DateTime.MinValue && (DateTime.Now - r.Seen).TotalDays >= OldDays);
+            });
+        };
+        foot.Controls.Add(selOld);
+
+        Button close = DarkUi.MakeButton("Close", 88);
+        close.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        close.DialogResult = DialogResult.OK;
+        foot.Controls.Add(close);
+        CancelButton = close;
+
+        removeBtn = DarkUi.MakeButton("Remove selected", 170);
+        removeBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        removeBtn.Click += delegate { RemoveClicked(); };
+        removeBtn.MouseLeave += delegate { ResetConfirm(); };
+        foot.Controls.Add(removeBtn);
+
+        Controls.Add(view);
+        Controls.Add(intro);
+        Controls.Add(status);
+        Controls.Add(foot);
+        close.Location = new Point(ClientSize.Width - 88 - 14, 10);
+        removeBtn.Location = new Point(ClientSize.Width - 88 - 14 - 8 - 170, 10);
+        Resize += delegate { FitIntro(); };
+        FitIntro();
+        UpdateButtons();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        DarkUi.TitleBar(Handle);
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        if (Owner != null) Icon = Owner.Icon;
+        Rescan();
+        FitColumns();
+    }
+
+    void FitIntro()
+    {
+        int w = Math.Max(100, ClientSize.Width - intro.Padding.Horizontal);
+        Size t = TextRenderer.MeasureText(intro.Text, Font, new Size(w, 0), TextFormatFlags.WordBreak);
+        intro.Height = t.Height + intro.Padding.Vertical + 6;
+    }
+
+    void FitColumns()
+    {
+        if (fitting || view.Columns.Count < 6) return;
+        fitting = true;
+        int used = 0;
+        for (int i = 0; i < 5; i++) used += view.Columns[i].Width;
+        view.Columns[5].Width = Math.Max(100, view.ClientSize.Width - used);
+        fitting = false;
+    }
+
+    void SetStatus(string text, Color c)
+    {
+        status.Text = text;
+        status.ForeColor = c;
+    }
+
+    void Rescan()
+    {
+        Cursor = Cursors.WaitCursor;
+        try { rows = ComPorts.Scan(nickOf); }
+        catch (Exception ex) { rows = new List<ComEntry>(); SetStatus("Could not read the COM port list: " + ex.Message, Theme.Orange); return; }
+        finally { Cursor = Cursors.Default; }
+
+        view.BeginUpdate();
+        view.Items.Clear();
+        int ghosts = 0, orphans = 0;
+        foreach (ComEntry r in rows)
+        {
+            if (r.Orphan) orphans++; else ghosts++;
+            ListViewItem it = new ListViewItem(new string[] {
+                "", r.Port ?? "-", r.Name, r.Nick ?? "", r.Seen == DateTime.MinValue ? "-" : r.Seen.ToString("yyyy-MM-dd"), r.Kind });
+            it.Tag = r;
+            it.ToolTipText = r.Id ?? "";
+            view.Items.Add(it);
+        }
+        view.EndUpdate();
+
+        if (rows.Count == 0) SetStatus("Nothing to clean up: no unplugged COM devices and no stray reserved numbers.", Theme.Green);
+        else
+        {
+            string text = ghosts + " unplugged COM device" + (ghosts == 1 ? "" : "s");
+            if (orphans > 0) text += ", " + orphans + " reserved number" + (orphans == 1 ? "" : "s") + " with no device";
+            SetStatus(text + ". Nicknamed devices start unchecked.", Theme.Dim);
+        }
+        ResetConfirm();
+        UpdateButtons();
+    }
+
+    void DrawCell(DrawListViewSubItemEventArgs e)
+    {
+        using (SolidBrush b = new SolidBrush(e.Item.Selected ? Theme.Line : Theme.Bg)) e.Graphics.FillRectangle(b, e.Bounds);
+        ComEntry r = (ComEntry)e.Item.Tag;
+        if (e.ColumnIndex == 0)
+        {
+            if (!r.CanRemove) return;
+            Rectangle box = new Rectangle(e.Bounds.X + 9, e.Bounds.Y + (e.Bounds.Height - 13) / 2, 13, 13);
+            if (r.Check)
+            {
+                using (SolidBrush b = new SolidBrush(busy ? Theme.Comment : Theme.Purple)) e.Graphics.FillRectangle(b, box);
+                SmoothingMode old = e.Graphics.SmoothingMode;
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (Pen p = new Pen(Theme.Bg, 2f))
+                    e.Graphics.DrawLines(p, new Point[] {
+                        new Point(box.X + 3, box.Y + 7), new Point(box.X + 5, box.Y + 10), new Point(box.X + 10, box.Y + 3) });
+                e.Graphics.SmoothingMode = old;
+            }
+            else using (Pen p = new Pen(Theme.Dim)) e.Graphics.DrawRectangle(p, box.X, box.Y, box.Width - 1, box.Height - 1);
+            return;
+        }
+        Color c = Theme.Fg;
+        if (!r.CanRemove) c = Theme.Comment;
+        else if (e.ColumnIndex == 1) c = r.Orphan ? Theme.Orange : Theme.Cyan;
+        else if (e.ColumnIndex == 2) c = r.Orphan ? Theme.Dim : Theme.Fg;
+        else if (e.ColumnIndex == 3) c = Theme.Purple;
+        else c = Theme.Dim;
+        TextRenderer.DrawText(e.Graphics, e.SubItem.Text, Font, new Rectangle(e.Bounds.X + 6, e.Bounds.Y, e.Bounds.Width - 8, e.Bounds.Height),
+            c, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+
+    void Toggle(ComEntry r)
+    {
+        if (busy || r == null || !r.CanRemove) return;
+        r.Check = !r.Check;
+        ResetConfirm();
+        view.Invalidate();
+        UpdateButtons();
+    }
+
+    void SelectWhere(Predicate<ComEntry> want)
+    {
+        if (busy) return;
+        foreach (ComEntry r in rows) if (r.CanRemove) r.Check = want(r);
+        ResetConfirm();
+        view.Invalidate();
+        UpdateButtons();
+    }
+
+    int CheckedCount()
+    {
+        int n = 0;
+        foreach (ComEntry r in rows) if (r.CanRemove && r.Check) n++;
+        return n;
+    }
+
+    void UpdateButtons()
+    {
+        int n = CheckedCount();
+        bool any = false;
+        foreach (ComEntry r in rows) if (r.CanRemove) any = true;
+        selAll.Enabled = selNone.Enabled = selOld.Enabled = any && !busy;
+        removeBtn.Enabled = n > 0 && !busy;
+        if (!confirm) removeBtn.Text = n > 0 ? "Remove " + n + " selected" : "Remove selected";
+    }
+
+    // Two clicks, like Clear all nicknames: the first arms it, the second runs. Moving off disarms it.
+    void RemoveClicked()
+    {
+        if (busy || CheckedCount() == 0) return;
+        if (!confirm)
+        {
+            confirm = true;
+            removeBtn.Text = "Click again to remove";
+            removeBtn.BackColor = Theme.Red;
+            removeBtn.ForeColor = Theme.Bg;
+            return;
+        }
+        ResetConfirm();
+        Run();
+    }
+
+    void ResetConfirm()
+    {
+        confirm = false;
+        removeBtn.BackColor = Theme.Line;
+        removeBtn.ForeColor = Theme.Fg;
+        UpdateButtonsText();
+    }
+
+    void UpdateButtonsText()
+    {
+        int n = CheckedCount();
+        removeBtn.Text = n > 0 ? "Remove " + n + " selected" : "Remove selected";
+    }
+
+    void Run()
+    {
+        List<string> lines = new List<string>();
+        foreach (ComEntry r in rows)
+            if (r.CanRemove && r.Check) lines.Add(r.Orphan ? "P|" + r.Num : "D|" + r.Id);
+        string job = Path.Combine(Path.GetTempPath(), "UsbWatch-com-" + Guid.NewGuid().ToString("N") + ".txt");
+        try { File.WriteAllLines(job, lines.ToArray()); }
+        catch (Exception ex) { SetStatus("Could not write the job file: " + ex.Message, Theme.Orange); return; }
+
+        busy = true;
+        view.Invalidate();
+        UpdateButtons();
+        Cursor = Cursors.AppStarting;
+
+        if (ComPorts.IsAdmin())
+        {
+            SetStatus("Removing...", Theme.Dim);
+            StartWait(delegate { ComPorts.RunJob(job); }, job);
+            return;
+        }
+
+        SetStatus("Waiting for the Windows admin prompt...", Theme.Dim);
+        System.Diagnostics.Process proc;
+        try
+        {
+            System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(
+                Application.ExecutablePath, "--purge-com \"" + job + "\"");
+            psi.UseShellExecute = true;
+            psi.Verb = "runas";
+            proc = System.Diagnostics.Process.Start(psi);
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            Done(job, ex.NativeErrorCode == 1223 ? "Cancelled at the admin prompt: nothing was changed." : "Could not start the admin step: " + ex.Message);
+            return;
+        }
+        if (proc == null) { Done(job, "Could not start the admin step."); return; }
+        StartWait(delegate { using (proc) proc.WaitForExit(); }, job);
+    }
+
+    void StartWait(ThreadStart work, string job)
+    {
+        Thread t = new Thread(delegate()
+        {
+            try { work(); } catch { }
+            try { BeginInvoke((MethodInvoker)delegate { Done(job, null); }); } catch { }   // window closed meanwhile
+        });
+        t.IsBackground = true;
+        t.Start();
+    }
+
+    // Reads the result lines, rescans, and says what changed. fail is set when the admin step never ran.
+    void Done(string job, string fail)
+    {
+        string[] res = null;
+        try { if (fail == null && File.Exists(job + ".result")) res = File.ReadAllLines(job + ".result"); } catch { }
+        try { File.Delete(job); } catch { }
+        try { File.Delete(job + ".result"); } catch { }
+
+        busy = false;
+        Cursor = Cursors.Default;
+        Rescan();
+
+        if (fail != null) { SetStatus(fail, Theme.Orange); return; }
+        if (res == null) { SetStatus("The admin step ended without a result. Nothing may have changed.", Theme.Orange); return; }
+
+        int removed = 0, failed = 0, skipped = 0;
+        bool reboot = false;
+        List<int> asked = new List<int>();
+        string error = null;
+        foreach (string line in res)
+        {
+            string[] p = line.Split('|');
+            if (p[0] == "removed") { removed++; int n; if (p.Length > 2 && int.TryParse(p[2], out n) && n > 0) asked.Add(n); }
+            else if (p[0] == "failed" || p[0] == "relfailed" || p[0] == "dbfailed") failed++;
+            else if (p[0] == "skipped") skipped++;
+            else if (p[0] == "released") { int n; if (int.TryParse(p[1], out n)) asked.Add(n); }
+            else if (p[0] == "reboot") reboot = true;
+            else if (p[0] == "error") error = line.Substring(6);
+        }
+        if (error != null) { SetStatus("The admin step failed: " + error, Theme.Orange); return; }
+
+        HashSet<int> reserved = ComPorts.Reserved();
+        List<int> freed = new List<int>();
+        foreach (int n in asked) if (!reserved.Contains(n) && !freed.Contains(n)) freed.Add(n);
+        freed.Sort();
+
+        List<string> bits = new List<string>();
+        if (removed > 0) bits.Add("Removed " + removed + " device" + (removed == 1 ? "" : "s"));
+        if (freed.Count > 0) bits.Add("freed " + string.Join(", ", freed.ConvertAll(delegate(int n) { return "COM" + n; }).ToArray()));
+        if (skipped > 0) bits.Add(skipped + " skipped (plugged back in or already gone)");
+        if (failed > 0) bits.Add(failed + " failed");
+        string msg = bits.Count > 0 ? string.Join(", ", bits.ToArray()) + "." : "Nothing changed.";
+        if (reboot) msg += " Windows says a restart finishes the job.";
+        SetStatus(msg, failed > 0 ? Theme.Orange : Theme.Green);
+    }
+}
+
 // gear > Device nicknames: every nicknamed device plus the COM devices connected now, with edit,
 // remove and clear all. Talks to the main window through the callbacks it is given.
 class PortNamesForm : Form
@@ -1161,7 +1866,7 @@ class MainForm : Form
     Dictionary<string, PortLabel> labels = new Dictionary<string, PortLabel>(StringComparer.OrdinalIgnoreCase);   // device nicknames by instance ID
     ToolStripItem nameItem;
     PortNamesForm namesForm;   // the open Device nicknames window, refreshed as devices change
-    bool nameDialogOpen, namesWindowOpen;   // the tray menu and popups stay clickable while a dialog is up
+    bool nameDialogOpen, namesWindowOpen, cleanupOpen;   // the tray menu and popups stay clickable while a dialog is up
     List<ToastForm> toasts = new List<ToastForm>();
     const int MaxToasts = 4;
     const int MaxCardLines = 6;   // device lines on the activity card before "+N more"
@@ -1507,6 +2212,11 @@ class MainForm : Form
         miNames.ForeColor = Theme.Fg;
         miNames.Click += delegate { ShowPortNames(); };
         settingsMenu.Items.Add(miNames);
+        ToolStripMenuItem miCom = new ToolStripMenuItem("Clean up COM ports...");
+        miCom.BackColor = Theme.Panel;
+        miCom.ForeColor = Theme.Fg;
+        miCom.Click += delegate { ShowComCleanup(); };
+        settingsMenu.Items.Add(miCom);
         settingsMenu.Items.Add(new ToolStripSeparator());
 
         ToolStripMenuItem miCopyAll = new ToolStripMenuItem("Copy all rows");
@@ -1599,6 +2309,7 @@ class MainForm : Form
         trayMenu.ShowImageMargin = false;
         trayMenu.Items.Add("Show UsbWatch", null, delegate { BringToView(); });
         trayMenu.Items.Add("Device nicknames...", null, delegate { ShowPortNames(); });
+        trayMenu.Items.Add("Clean up COM ports...", null, delegate { ShowComCleanup(); });
         trayMenu.Items.Add(new ToolStripSeparator());
         trayMenu.Items.Add("Exit", null, delegate { ExitApp(); });
         foreach (ToolStripItem ti in trayMenu.Items) { ti.BackColor = Theme.Panel; ti.ForeColor = Theme.Fg; }
@@ -2524,6 +3235,25 @@ class MainForm : Form
         finally { namesWindowOpen = false; namesForm = null; }
     }
 
+    void ShowComCleanup()
+    {
+        if (cleanupOpen) return;
+        cleanupOpen = true;
+        try
+        {
+            using (ComCleanupForm f = new ComCleanupForm(LabelOf))
+            {
+                if (!Visible)
+                {
+                    f.StartPosition = FormStartPosition.CenterScreen;
+                    f.TopMost = true;   // opened from the tray with the main window hidden
+                }
+                f.ShowDialog(Visible ? this : null);
+            }
+        }
+        finally { cleanupOpen = false; }
+    }
+
     // Keeps each nicknamed device's last COM number and last-seen time current.
     void TouchLabels(IEnumerable<Dev> devs)
     {
@@ -3343,6 +4073,13 @@ class MainForm : Form
     [STAThread]
     static void Main(string[] args)
     {
+        // The elevated half of Clean up COM ports: do the job and exit, before the single-instance check.
+        if (args.Length == 2 && string.Equals(args[0], "--purge-com", StringComparison.OrdinalIgnoreCase))
+        {
+            ComPorts.RunJob(args[1]);
+            return;
+        }
+
         bool tray = false;
         foreach (string a in args)
             if (string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase)) tray = true;
