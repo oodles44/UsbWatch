@@ -7,6 +7,10 @@ version from it. Keep the format: a `## [x.y.z] - date` heading per release foll
 with the newest release first (do not add an `[Unreleased]` heading above it). The build date/time is
 appended to the version automatically at build time.
 
+## [1.6.2] - 2026-12-03
+- Fixed: clicking nickname (or terminal) on a popup while the UsbWatch window was closed to the tray or minimized opened the dialog and closed it again right away. The same applied to other dialogs opened from the tray menu
+- Dialogs opened with the UsbWatch window hidden appear centered on screen and on the taskbar
+
 ## [1.6.1] - 2026-11-30
 - Fixed: a dev board whose COM port is one interface of a USB composite device showed a "USB Composite Device" popup without its port or chips. The popup is now about the COM port (name, port, copy / terminal / nickname chips), with the device's other parts counted as "+ N interfaces", including when the device appears a moment before its COM port
 - Notification options: "Skip while this window is in front" is now "Show popups while UsbWatch is open" (off by default, same behavior). Turn it on to get popups while you work in UsbWatch, handy for debugging. Your current choice carries over

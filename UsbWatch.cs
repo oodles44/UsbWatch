@@ -3302,12 +3302,7 @@ class MainForm : Form
             using (ThemeForm f = new ThemeForm(delegate(ThemeDef t) { ApplyTheme(t); SaveSettings(); }))
             {
                 themeForm = f;
-                if (!Visible)
-                {
-                    f.StartPosition = FormStartPosition.CenterScreen;
-                    f.TopMost = true;
-                }
-                f.ShowDialog(Visible ? this : null);
+                ShowOwned(f);
             }
         }
         finally { themeForm = null; }
@@ -3349,12 +3344,7 @@ class MainForm : Form
         {
             using (TerminalForm f = new TerminalForm(termCmd, termBaud, openPort, error))
             {
-                if (!Visible)
-                {
-                    f.StartPosition = FormStartPosition.CenterScreen;
-                    f.TopMost = true;
-                }
-                saved = f.ShowDialog(Visible ? this : null) == DialogResult.OK;
+                saved = ShowOwned(f) == DialogResult.OK;
                 if (saved)
                 {
                     termCmd = f.Command;
@@ -4138,6 +4128,23 @@ class MainForm : Form
         return d.Id.EndsWith("\\TEST", StringComparison.OrdinalIgnoreCase);
     }
 
+    // Dialogs opened while the main window is hidden or minimized (from the tray or a popup chip) get no
+    // owner, centered on screen and on top. Without an explicit owner ShowDialog takes the active window,
+    // which can be the popup that was just clicked; that popup fading out then closed the dialog with it.
+    DialogResult ShowOwned(Form f)
+    {
+        if (Visible && WindowState != FormWindowState.Minimized) return f.ShowDialog(this);
+        f.StartPosition = FormStartPosition.CenterScreen;
+        f.TopMost = true;
+        f.ShowInTaskbar = true;   // findable on the taskbar if it ends up behind something
+        return f.ShowDialog(new NoOwner());
+    }
+
+    sealed class NoOwner : IWin32Window
+    {
+        public IntPtr Handle { get { return IntPtr.Zero; } }
+    }
+
     // Opens the nickname dialog for a device. Returns true if its nickname changed.
     public bool NameDevice(string id, string winName)
     {
@@ -4157,7 +4164,7 @@ class MainForm : Form
             using (NameForm f = new NameForm(port, winName ?? "", vp, old != null ? old.Name : null, HasSerial(id),
             Regex.IsMatch(id, "&MI_\\d\\d")))
             {
-                if (f.ShowDialog(Visible ? this : null) != DialogResult.OK) return false;
+                if (ShowOwned(f) != DialogResult.OK) return false;
                 result = CleanName(f.Result);
             }
         }
@@ -4254,12 +4261,7 @@ class MainForm : Form
             using (PortNamesForm f = new PortNamesForm(GetNameRows, NameDevice, RemoveName, ClearNames))
             {
                 namesForm = f;
-                if (!Visible)
-                {
-                    f.StartPosition = FormStartPosition.CenterScreen;
-                    f.TopMost = true;   // opened from the tray or a popup with the main window hidden
-                }
-                f.ShowDialog(Visible ? this : null);
+                ShowOwned(f);
             }
         }
         finally { namesWindowOpen = false; namesForm = null; }
@@ -4273,12 +4275,7 @@ class MainForm : Form
         {
             using (ComCleanupForm f = new ComCleanupForm(LabelOf))
             {
-                if (!Visible)
-                {
-                    f.StartPosition = FormStartPosition.CenterScreen;
-                    f.TopMost = true;   // opened from the tray with the main window hidden
-                }
-                f.ShowDialog(Visible ? this : null);
+                ShowOwned(f);
             }
         }
         finally { cleanupOpen = false; }
